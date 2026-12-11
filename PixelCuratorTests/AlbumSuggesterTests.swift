@@ -55,7 +55,7 @@ final class AlbumSuggesterTests: XCTestCase {
             (album: "Beach", vector: Similarity.normalize([1.0, 0.0, 0])),
             (album: "Beach", vector: Similarity.normalize([0.99, 0.14, 0])),
             (album: "Beach", vector: Similarity.normalize([0.98, 0.20, 0])),
-            (album: "City",  vector: Similarity.normalize([0.0, 1.0, 0])),
+            (album: "City",  vector: Similarity.normalize([0.7, 0.7, 0])),
         ]
         let query = Similarity.normalize([1.0, 0.0, 0.0])
         let suggestions = AlbumSuggester.rank(query: query, labeledPoints: labeled, k: 4)
@@ -120,7 +120,7 @@ final class AlbumSuggesterTests: XCTestCase {
         }
     }
 
-    /// Suggestions must be sorted in descending score order.
+    /// Suggestions must be sorted in descending vote-share order.
     func testScoresAreSortedDescending() {
         let labeled: [(album: String, vector: [Float])] = [
             (album: "Beach",  vector: Similarity.normalize([1.0, 0.0, 0])),
@@ -131,9 +131,45 @@ final class AlbumSuggesterTests: XCTestCase {
         let query = Similarity.normalize([1.0, 0.0, 0.0])
         let result = AlbumSuggester.rank(query: query, labeledPoints: labeled, k: 4)
         for i in 1..<result.count {
-            XCTAssertGreaterThanOrEqual(result[i - 1].score, result[i].score,
-                "Scores should be non-increasing; violation at index \(i)")
+            XCTAssertGreaterThanOrEqual(result[i - 1].voteShare, result[i].voteShare,
+                "Vote shares should be non-increasing; violation at index \(i)")
         }
+    }
+
+    // MARK: - Confidence is absolute (#101)
+
+    /// A single candidate album gets the whole vote, but weakly similar
+    /// neighbors must not read as high confidence.
+    func testSingleAlbumWithLowSimilarity_hasLowConfidence() {
+        let labeled: [(album: String, vector: [Float])] = [
+            (album: "Beach", vector: Similarity.normalize([0.5, 0.866, 0])),
+            (album: "Beach", vector: Similarity.normalize([0.5, 0, 0.866])),
+        ]
+        let result = AlbumSuggester.rank(query: [1, 0, 0], labeledPoints: labeled)
+
+        XCTAssertEqual(result.count, 1)
+        XCTAssertEqual(result.first?.voteShare ?? 0, 1, accuracy: 1e-5)
+        XCTAssertEqual(result.first?.score ?? 0, 0.2, accuracy: 0.01)
+    }
+
+    func testNeighborsBelowFloor_produceNoSuggestion() {
+        let labeled: [(album: String, vector: [Float])] = [
+            (album: "Beach", vector: Similarity.normalize([0.3, 0.954, 0])),
+        ]
+        XCTAssertTrue(AlbumSuggester.rank(query: [1, 0, 0], labeledPoints: labeled).isEmpty)
+    }
+
+    /// Album size changes the ranking weight, not the confidence.
+    func testEqualSimilarityDifferentSizes_sameConfidence() {
+        let vector = Similarity.normalize([0.7, 0.714, 0])
+        let labeled: [(album: String, vector: [Float])] = [
+            (album: "Big", vector: vector), (album: "Big", vector: vector),
+            (album: "Big", vector: vector), (album: "Small", vector: vector),
+        ]
+        let result = AlbumSuggester.rank(query: [1, 0, 0], labeledPoints: labeled)
+
+        XCTAssertEqual(result.map(\.albumTitle), ["Big", "Small"])
+        XCTAssertEqual(result[0].score, result[1].score, accuracy: 1e-5)
     }
 
     // MARK: - AlbumSuggestion identity

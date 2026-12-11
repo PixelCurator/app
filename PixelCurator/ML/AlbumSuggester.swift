@@ -3,23 +3,25 @@ import OSLog
 
 // MARK: - AlbumSuggestion
 
-/// A ranked suggestion pairing an album title with an aggregated confidence
-/// score derived from cosine k-NN voting over stored CLIP embeddings.
+/// A ranked album suggestion from cosine k-NN voting over stored CLIP
+/// embeddings.
 struct AlbumSuggestion: Identifiable, Hashable {
 
     /// Display name of the candidate album.
     let albumTitle: String
 
-    /// Aggregated confidence in [0, 1].
-    ///
-    /// Computed as the album's share of the total cosine mass across the top-k
-    /// neighbors: `albumScore / sumOfAllTopKScores`. This means the scores of
-    /// all returned suggestions always sum to ≤ 1 (< 1 when some neighbors have
-    /// negative cosine, which is clamped to 0 before summing).
+    /// Confidence in [0, 1], shown to the user: how close the query is to this
+    /// album's neighbors in absolute terms. See `AlbumSuggester.confidence`.
+    /// It does not depend on the other albums or on how large the album is.
     let score: Float
 
-    /// Number of the k nearest neighbors that belong to this album.
+    /// Number of the k nearest neighbors above the similarity floor that belong
+    /// to this album.
     let supportingCount: Int
+
+    /// The album's share of the cosine mass of those neighbors. Orders the
+    /// suggestions; not a confidence (a single candidate always has 1).
+    var voteShare: Float = 0
 
     var id: String { albumTitle }
 }
@@ -49,27 +51,37 @@ final class AlbumSuggester {
 
     // MARK: - Pure ranking (testable)
 
+    /// Neighbors at or below this cosine neither vote nor support a suggestion.
+    ///
+    /// This and `fullConfidenceSimilarity` are heuristics, not measured on a
+    /// labeled photo set.
+    nonisolated static let similarityFloor: Float = 0.4
+
+    /// Mean cosine at which the confidence reaches 1.
+    nonisolated static let fullConfidenceSimilarity: Float = 0.9
+
+    /// Maps a mean cosine linearly from
+    /// `similarityFloor ... fullConfidenceSimilarity` to 0 ... 1.
+    nonisolated static func confidence(meanSimilarity: Float) -> Float {
+        let scaled = (meanSimilarity - similarityFloor) / (fullConfidenceSimilarity - similarityFloor)
+        return min(1, max(0, scaled))
+    }
+
     /// Returns album suggestions ranked by weighted cosine vote.
     ///
-    /// **Algorithm:**
-    /// 1. Find the k nearest `labeledPoints` to `query` by cosine similarity
-    ///    (dot product — assumes L2-normalised vectors).
-    /// 2. For each album, sum the cosine scores of its members among those k
-    ///    neighbors, clamping negative scores to 0 so that dissimilar vectors
-    ///    do not penalise an album.
-    /// 3. Normalise each album's summed score by the total positive cosine mass
-    ///    across all top-k neighbors (i.e. album share of the total mass).
-    ///    This bounds `score` to [0, 1] and makes scores across albums
-    ///    interpretable as a soft probability distribution.
-    /// 4. Sort descending; attach `supportingCount`.
+    /// 1. Take the k nearest `labeledPoints` to `query` (dot product, so the
+    ///    vectors must be L2-normalised) and drop those at or below
+    ///    `similarityFloor`.
+    /// 2. `voteShare` = the album's summed cosine / the summed cosine of all
+    ///    remaining neighbors. Suggestions are sorted by it.
+    /// 3. `score` = `confidence` of the album's mean cosine.
     ///
     /// - Parameters:
     ///   - query: L2-normalised query vector.
-    ///   - labeledPoints: Training corpus — each element pairs an album title
-    ///     with its L2-normalised embedding.
+    ///   - labeledPoints: Each element pairs an album title with an
+    ///     L2-normalised embedding.
     ///   - k: Number of nearest neighbors to consider (default 15).
-    /// - Returns: Ranked suggestions (empty if `labeledPoints` is empty or
-    ///   `query` is empty).
+    /// - Returns: Ranked suggestions; empty if nothing is similar enough.
     nonisolated static func rank(
         query: [Float],
         labeledPoints: [(album: String, vector: [Float])],
@@ -77,47 +89,34 @@ final class AlbumSuggester {
     ) -> [AlbumSuggestion] {
         guard !query.isEmpty, !labeledPoints.isEmpty else { return [] }
 
-        // Step 1: map labeledPoints → candidates for cosineTopK.
-        //   We use a stable index string so we can recover the album label.
+        // Index strings let us recover the album label after the top-k search.
         let indexed: [(id: String, vector: [Float])] = labeledPoints
             .enumerated()
             .map { (id: "\($0.offset)", vector: $0.element.vector) }
 
         let topK = Similarity.cosineTopK(query: query, candidates: indexed, k: k)
 
-        // Step 2: accumulate per-album summed score (clamp negatives to 0).
-        var albumScores: [String: Float] = [:]
+        var albumSums: [String: Float] = [:]
         var albumCounts: [String: Int] = [:]
-
-        for neighbor in topK {
+        for neighbor in topK where neighbor.score > similarityFloor {
             guard let idx = Int(neighbor.id), idx < labeledPoints.count else { continue }
             let album = labeledPoints[idx].album
-            let contribution = max(0, neighbor.score)
-            albumScores[album, default: 0] += contribution
+            albumSums[album, default: 0] += neighbor.score
             albumCounts[album, default: 0] += 1
         }
 
-        // Step 3: normalise by total positive cosine mass.
-        let totalMass = albumScores.values.reduce(0, +)
-        guard totalMass > 0 else {
-            // All neighbors had zero or negative cosine — return unscored
-            // suggestions with 0 score (still meaningful as "these albums appeared").
-            return albumCounts.map { album, count in
-                AlbumSuggestion(albumTitle: album, score: 0, supportingCount: count)
-            }
-            .sorted { $0.supportingCount > $1.supportingCount }
-        }
-
-        // Step 4: build and sort.
-        return albumScores
-            .map { album, summedScore in
-                AlbumSuggestion(
+        let totalMass = albumSums.values.reduce(0, +)
+        return albumSums
+            .map { album, sum in
+                let count = albumCounts[album, default: 1]
+                return AlbumSuggestion(
                     albumTitle: album,
-                    score: summedScore / totalMass,
-                    supportingCount: albumCounts[album, default: 0]
+                    score: confidence(meanSimilarity: sum / Float(count)),
+                    supportingCount: count,
+                    voteShare: sum / totalMass
                 )
             }
-            .sorted { $0.score > $1.score }
+            .sorted { ($0.voteShare, $0.score) > ($1.voteShare, $1.score) }
     }
 
     // MARK: - Higher-level convenience (PhotoKit + SwiftData)

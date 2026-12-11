@@ -1,0 +1,109 @@
+# Reusable UnitTests leg for PixelCurator. Called by pr-ci.yml, one call per
+# matrix entry (runner image + Xcode + destination). See pr-ci.yml for why the
+# legs live behind a reusable workflow.
+#
+# Trigger is `workflow_call` only: this file never runs on its own.
+name: Unit tests (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      label:
+        description: 'Human-readable leg label, used in the job name'
+        type: string
+        required: true
+      slug:
+        description: 'Short leg id (ios18, macos15, ios26, macos26); "ios*" slugs also list simulators'
+        type: string
+        required: true
+      runner:
+        description: 'GitHub-hosted runner label, e.g. macos-26'
+        type: string
+        required: true
+      xcode:
+        description: 'Xcode app bundle name under /Applications, e.g. Xcode_26.5'
+        type: string
+        required: true
+      destination:
+        description: 'xcodebuild -destination specifier'
+        type: string
+        required: true
+      ref:
+        description: 'Branch / SHA / tag to test (empty: the caller''s triggering ref)'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: xcodebuild test (UnitTests, ${{ inputs.label }})
+    runs-on: ${{ inputs.runner }}
+    # macOS measured at ~7.5 min for the plan on an M-series laptop; the
+    # hosted runner is slower. 45 min keeps a hang from holding the runner.
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/${{ inputs.xcode }}.app/Contents/Developer
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: sudo xcode-select -s "/Applications/${{ inputs.xcode }}.app"
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      # Pinned release + SHA-256 check (fails closed); shared with the Xcode
+      # Cloud post-clone hook. See ci_scripts/install_xcodegen.sh.
+      - name: Install xcodegen
+        run: |
+          set -o pipefail
+          sh ci_scripts/install_xcodegen.sh "$RUNNER_TEMP/xcodegen-install"
+          echo "$RUNNER_TEMP/xcodegen-install/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Generate Xcode project
+        run: |
+          xcodegen --version
+          xcodegen generate
+
+      - name: Show available simulators
+        if: startsWith(inputs.slug, 'ios')
+        run: xcrun simctl list devices available | head -40
+
+      - name: Build for testing
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project PixelCurator.xcodeproj \
+            -scheme PixelCurator \
+            -destination "${{ inputs.destination }}" \
+            -testPlan UnitTests \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Run UnitTests plan
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project PixelCurator.xcodeproj \
+            -scheme PixelCurator \
+            -destination "${{ inputs.destination }}" \
+            -testPlan UnitTests \
+            -resultBundlePath build/UnitTests.xcresult
+
+      - name: Upload xcresult bundle
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: UnitTests-xcresult-${{ inputs.slug }}-${{ inputs.xcode }}
+          path: build/UnitTests.xcresult
+          if-no-files-found: warn
+          retention-days: 7

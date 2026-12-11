@@ -40,31 +40,55 @@ on:
 permissions:
   contents: read
 
-# Cancel any older in-flight run for the same ref when a new push arrives —
-# matches Xcode Cloud's `autoCancel: true`. Keeps a push-happy branch from
-# holding several macOS runners on results nobody will read.
+# Cancel superseded runs for the same PR ref when a new push arrives — matches
+# Xcode Cloud's `autoCancel: true` and keeps a push-happy branch from holding
+# several macOS runners on results nobody will read. Pushes to `main` are NEVER
+# cancelled: the group includes the sha for non-PR events so back-to-back
+# merges each get their own verdict.
 concurrency:
-  group: pr-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: pr-ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
-    name: xcodebuild test (UnitTests plan, ${{ matrix.platform }})
-    runs-on: macos-15
+    name: xcodebuild test (UnitTests, ${{ matrix.label }})
+    runs-on: ${{ matrix.runner }}
     # macOS measured at ~7.5 min for the plan on an M-series laptop; the
     # hosted runner is slower. 45 min keeps a hang from holding the runner.
     timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/${{ matrix.xcode }}.app/Contents/Developer
     strategy:
-      # Independent destinations — a macOS failure must not hide the iOS
-      # result, or the other way round.
+      # Independent legs — a failure on one OS/Xcode must not hide the others.
       fail-fast: false
+      # Runner images and their toolchains (actions/runner-images, README of
+      # images/macos/macos-15-arm64-Readme.md and macos-26-arm64-Readme.md on
+      # main, fetched 2026-12-11):
+      #   macos-15: Xcode 16.4, iOS 18.5 simulator, iPhone 16 Pro
+      #   macos-26: Xcode 26.5 (default 26.6), iOS 26.5 simulator, iPhone 17 Pro
+      # macos-15 / Xcode 16.4 is the deployment-target floor; macos-26 /
+      # Xcode 26.5 is what users run, so OS-26-only bugs (#91) can fail CI.
       matrix:
         include:
-          - platform: iOS Simulator
-            slug: ios
-            destination: "platform=iOS Simulator,name=iPhone 16 Pro,OS=latest"
-          - platform: macOS
-            slug: macos
+          - label: iOS 18.5 Simulator, Xcode 16.4
+            slug: ios18
+            runner: macos-15
+            xcode: Xcode_16.4
+            destination: "platform=iOS Simulator,name=iPhone 16 Pro,OS=18.5"
+          - label: macOS 15, Xcode 16.4
+            slug: macos15
+            runner: macos-15
+            xcode: Xcode_16.4
+            destination: "platform=macOS"
+          - label: iOS 26.5 Simulator, Xcode 26.5
+            slug: ios26
+            runner: macos-26
+            xcode: Xcode_26.5
+            destination: "platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5"
+          - label: macOS 26, Xcode 26.5
+            slug: macos26
+            runner: macos-26
+            xcode: Xcode_26.5
             destination: "platform=macOS"
     steps:
       - name: Checkout
@@ -74,21 +98,28 @@ jobs:
           persist-credentials: false
 
       - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+        run: sudo xcode-select -s "/Applications/${{ matrix.xcode }}.app"
 
       - name: Show toolchain
         run: |
           xcodebuild -version
           swift --version
 
+      # Pinned release + SHA-256 check (fails closed); shared with the Xcode
+      # Cloud post-clone hook. See ci_scripts/install_xcodegen.sh.
       - name: Install xcodegen
-        run: brew install xcodegen
+        run: |
+          set -o pipefail
+          sh ci_scripts/install_xcodegen.sh "$RUNNER_TEMP/xcodegen-install"
+          echo "$RUNNER_TEMP/xcodegen-install/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Generate Xcode project
-        run: xcodegen
+        run: |
+          xcodegen --version
+          xcodegen generate
 
       - name: Show available simulators
-        if: matrix.slug == 'ios'
+        if: startsWith(matrix.slug, 'ios')
         run: xcrun simctl list devices available | head -40
 
       - name: Build for testing
@@ -116,7 +147,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: UnitTests-xcresult-${{ matrix.slug }}
+          name: UnitTests-xcresult-${{ matrix.slug }}-${{ matrix.xcode }}
           path: build/UnitTests.xcresult
           if-no-files-found: warn
           retention-days: 7

@@ -12,10 +12,12 @@
 
 set -e
 
-# Install xcodegen on the ephemeral Xcode Cloud runner.
-# (brew is available on Xcode Cloud images. Swap for a pinned release download
-#  if build minutes or brew flakiness ever become a concern.)
-brew install xcodegen
+# Install a pinned, checksum-verified xcodegen on the ephemeral Xcode Cloud
+# runner (shared with PR CI; see ci_scripts/install_xcodegen.sh).
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+tool_dir="$(mktemp -d)"
+sh "$script_dir/install_xcodegen.sh" "$tool_dir"
+export PATH="$tool_dir/xcodegen/bin:$PATH"
 
 # CI_PRIMARY_REPOSITORY_PATH points at the checked-out repo root on Xcode Cloud.
 cd "$CI_PRIMARY_REPOSITORY_PATH"

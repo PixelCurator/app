@@ -37,9 +37,9 @@ final class MoveFlowTests: XCTestCase {
         )
 
         XCTAssertEqual(outcome, .moved(sourceTitle: sourceTitle, targetTitle: targetTitle))
-        // Exactly two calls: assign-by-name to target, then remove-by-id from source.
+        // Exactly two calls: assign-by-id to target, then remove-by-id from source.
         XCTAssertEqual(ops.callSequence, [
-            .assign(.byName, target: targetTitle),
+            .assign(.byID,   target: targetID),
             .remove(.byID,   target: sourceID),
         ])
     }
@@ -60,7 +60,7 @@ final class MoveFlowTests: XCTestCase {
         // Assign was attempted; no remove because we never touched the library
         // successfully.
         XCTAssertEqual(ops.callSequence, [
-            .assign(.byName, target: targetTitle),
+            .assign(.byID,   target: targetID),
         ])
     }
 
@@ -83,7 +83,7 @@ final class MoveFlowTests: XCTestCase {
         // Sequence: assign target, remove source (fails), rollback by removing
         // target.
         XCTAssertEqual(ops.callSequence, [
-            .assign(.byName, target: targetTitle),
+            .assign(.byID,   target: targetID),
             .remove(.byID,   target: sourceID),
             .remove(.byID,   target: targetID),
         ])
@@ -104,7 +104,7 @@ final class MoveFlowTests: XCTestCase {
 
         XCTAssertEqual(outcome, .orphanInBothAlbums(sourceTitle: sourceTitle, targetTitle: targetTitle))
         XCTAssertEqual(ops.callSequence, [
-            .assign(.byName, target: targetTitle),
+            .assign(.byID,   target: targetID),
             .remove(.byID,   target: sourceID),
             .remove(.byID,   target: targetID),
         ])
@@ -219,7 +219,7 @@ final class MoveFlowTests: XCTestCase {
         // does not accidentally turn the no-op into a destructive op.
         XCTAssertEqual(outcome, .moved(sourceTitle: sameTitle, targetTitle: sameTitle))
         XCTAssertEqual(ops.callSequence, [
-            .assign(.byName, target: sameTitle),
+            .assign(.byID,   target: sameID),
             .remove(.byID,   target: sameID),
         ])
     }

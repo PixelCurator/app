@@ -57,6 +57,9 @@ final class FakePHPhotoLibraryAdapter: PHPhotoLibraryAdapter, @unchecked Sendabl
     /// pin the deterministic-disambiguation contract.
     private(set) var lastTitlePredicateOptions: PHFetchOptions?
 
+    /// Subtype of every `fetchAssetCollections(with:subtype:options:)` call.
+    private(set) var requestedSubtypes: [PHAssetCollectionSubtype] = []
+
     // MARK: - PHPhotoLibraryAdapter
 
     func performChanges(_ changeBlock: @escaping () -> Void) async throws {
@@ -83,6 +86,7 @@ final class FakePHPhotoLibraryAdapter: PHPhotoLibraryAdapter, @unchecked Sendabl
         // "find album by title" code path that F-04 inspects. The top-level
         // album-list refresh issues this method with `options == nil` and
         // must not clobber the F-04 capture.
+        requestedSubtypes.append(subtype)
         if options?.predicate != nil {
             lastTitlePredicateOptions = options
         }

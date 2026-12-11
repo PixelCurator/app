@@ -88,7 +88,7 @@ final class AlbumManager: AlbumOperations, AssignResolving {
         Task {
             let collected = await Task.detached(priority: .userInitiated) { () -> [Album] in
                 var result: [Album] = []
-                let fetchResult = adapter.fetchAssetCollections(with: .album, subtype: .any, options: nil)
+                let fetchResult = adapter.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
                 fetchResult.enumerateObjects { collection, _, _ in
                     let estimated = collection.estimatedAssetCount
                     let count = estimated == NSNotFound
@@ -148,11 +148,9 @@ final class AlbumManager: AlbumOperations, AssignResolving {
 
     /// Adds an asset to a named album, creating the album if it does not exist.
     ///
-    /// Title-only API kept for `AlbumOperations` protocol parity and for the
-    /// Move-rollback path in `AlbumReviewViews`. New call sites that need to
-    /// record an undo entry should use `assignAndResolve` instead so that the
-    /// resolved `PHAssetCollection.localIdentifier` can be threaded into the
-    /// `DecisionLog`.
+    /// Title-only API for "create or reuse an album by name" and for undo
+    /// entries recorded without an identifier. Only the user's own albums match;
+    /// shared and synced albums are never selected by title.
     func assign(_ asset: PHAsset, toAlbumNamed name: String) async -> Bool {
         switch await assignAndResolve(asset, toAlbumNamed: name) {
         case .added, .alreadyMember:
@@ -175,10 +173,47 @@ final class AlbumManager: AlbumOperations, AssignResolving {
     func assignAndResolve(_ asset: PHAsset, toAlbumNamed name: String) async -> AssignResult {
         do {
             let collection = try await findOrCreateAlbum(named: name)
-            let albumID = collection.localIdentifier
-            if isAsset(asset, memberOf: collection) {
-                return .alreadyMember(albumID: albumID)
-            }
+            return await performAdd(asset, to: collection)
+        } catch {
+            lastError = error.localizedDescription
+            return .failed
+        }
+    }
+
+    /// Same as `assignAndResolve(_:toAlbumNamed:)` for a known album. Use this
+    /// whenever the `localIdentifier` is available: Photos.app permits several
+    /// albums with the same title.
+    func assignAndResolve(_ asset: PHAsset, toAlbumWithID albumLocalIdentifier: String) async -> AssignResult {
+        let result = adapter.fetchAssetCollections(
+            withLocalIdentifiers: [albumLocalIdentifier], options: nil
+        )
+        guard let collection = result.firstObject else {
+            lastError = "Album not found."
+            return .failed
+        }
+        return await performAdd(asset, to: collection)
+    }
+
+    /// Adds an asset to the album identified by `albumLocalIdentifier`.
+    ///
+    /// Used by the Move flow and by `DecisionLog.redo()`. Already being a
+    /// member counts as success. Returns `false` (and sets `lastError`) if the
+    /// album no longer exists, is read-only, or the change request fails.
+    func assign(_ asset: PHAsset, toAlbumWithID albumLocalIdentifier: String) async -> Bool {
+        await assignAndResolve(asset, toAlbumWithID: albumLocalIdentifier) != .failed
+    }
+
+    /// Internal so tests can pass a stub collection (see `performRemove`).
+    internal func performAdd(_ asset: PHAsset, to collection: PHAssetCollection) async -> AssignResult {
+        let albumID = collection.localIdentifier
+        if isAsset(asset, memberOf: collection) {
+            return .alreadyMember(albumID: albumID)
+        }
+        guard collection.canPerform(.addContent) else {
+            lastError = Self.readOnlyMessage
+            return .failed
+        }
+        do {
             try await adapter.performChanges {
                 guard let request = PHAssetCollectionChangeRequest(for: collection) else { return }
                 request.addAssets([asset] as NSArray)
@@ -192,39 +227,8 @@ final class AlbumManager: AlbumOperations, AssignResolving {
         }
     }
 
-    /// Adds an asset to the album identified by `albumLocalIdentifier`.
-    ///
-    /// Used by `DecisionLog.redo()` so a redo targets the exact collection the
-    /// original assignment landed in, never a duplicate-named sibling.
-    /// Returns `false` (and sets `lastError`) if the album no longer exists or
-    /// the Photos change request fails.
-    func assign(_ asset: PHAsset, toAlbumWithID albumLocalIdentifier: String) async -> Bool {
-        let result = adapter.fetchAssetCollections(
-            withLocalIdentifiers: [albumLocalIdentifier], options: nil
-        )
-        guard let collection = result.firstObject else {
-            lastError = "Album not found."
-            return false
-        }
-        if isAsset(asset, memberOf: collection) {
-            // Already a member — treat as success so redo is idempotent.
-            return true
-        }
-        do {
-            try await adapter.performChanges {
-                guard let request = PHAssetCollectionChangeRequest(for: collection) else { return }
-                request.addAssets([asset] as NSArray)
-            }
-            await waitForLibraryWriteToSettle()
-            loadAlbums()
-            return true
-        } catch {
-            lastError = error.localizedDescription
-            return false
-        }
-    }
+    private static let readOnlyMessage = "This album can't be changed."
 
-    /// `true` iff `asset` is currently a member of `collection`.
     // MARK: - macOS write-settle delay
 
     /// Briefly yields after a `performChanges` write so that the subsequent
@@ -255,6 +259,7 @@ final class AlbumManager: AlbumOperations, AssignResolving {
         #endif
     }
 
+    /// `true` iff `asset` is currently a member of `collection`.
     private func isAsset(_ asset: PHAsset, memberOf collection: PHAssetCollection) -> Bool {
         let options = PHFetchOptions()
         options.predicate = NSPredicate(format: "localIdentifier = %@", asset.localIdentifier)
@@ -273,7 +278,7 @@ final class AlbumManager: AlbumOperations, AssignResolving {
     func remove(_ asset: PHAsset, fromAlbumNamed name: String) async -> Bool {
         let options = PHFetchOptions()
         options.predicate = NSPredicate(format: "localizedTitle = %@", name)
-        let existing = adapter.fetchAssetCollections(with: .album, subtype: .any, options: options)
+        let existing = adapter.fetchAssetCollections(with: .album, subtype: .albumRegular, options: options)
         guard let collection = existing.firstObject else {
             lastError = "Album \"\(name)\" not found."
             return false
@@ -318,6 +323,10 @@ final class AlbumManager: AlbumOperations, AssignResolving {
         // entry point — direct remove from the album detail view, the move
         // flow's source-remove, and `DecisionLog.undo()`'s rollback of a
         // recorded assignment — benefits from the same guard.
+        guard collection.canPerform(.removeContent) else {
+            lastError = Self.readOnlyMessage
+            return false
+        }
         guard isAsset(asset, memberOf: collection) else {
             lastError = "Asset is no longer in the album."
             return false
@@ -388,7 +397,7 @@ final class AlbumManager: AlbumOperations, AssignResolving {
         let options = PHFetchOptions()
         options.predicate = NSPredicate(format: "localizedTitle = %@", name)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        let existing = adapter.fetchAssetCollections(with: .album, subtype: .any, options: options)
+        let existing = adapter.fetchAssetCollections(with: .album, subtype: .albumRegular, options: options)
         if existing.count > 1 {
             albumLog.notice("findOrCreateAlbum: disambiguated \(existing.count, privacy: .public) albums titled \"\(name, privacy: .public)\" — picking most recently created")
         }

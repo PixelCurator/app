@@ -317,6 +317,49 @@ final class AlbumManagerTests: XCTestCase {
         XCTAssertEqual(fake.lastTitlePredicateOptions?.sortDescriptors?.first?.ascending, false)
     }
 
+    // MARK: - Album scope and capabilities (#102)
+
+    /// Shared and synced albums must never be matched by title: adding a photo
+    /// to a shared album publishes it to the album's subscribers.
+    func testTitleLookups_onlyQueryTheUsersOwnAlbums() async {
+        let fake = FakePHPhotoLibraryAdapter()
+        let manager = AlbumManager(adapter: fake)
+        let asset = StubPHAsset(localIdentifier: "asset-1")
+
+        _ = await manager.assignAndResolve(asset, toAlbumNamed: "Family")
+        _ = await manager.remove(asset, fromAlbumNamed: "Family")
+
+        XCTAssertEqual(fake.requestedSubtypes, [.albumRegular, .albumRegular])
+    }
+
+    func testPerformAdd_readOnlyAlbum_failsWithoutWriting() async {
+        let fake = FakePHPhotoLibraryAdapter()
+        let manager = AlbumManager(adapter: fake)
+
+        let result = await manager.performAdd(
+            StubPHAsset(localIdentifier: "asset-1"),
+            to: StubPHAssetCollection(editable: false)
+        )
+
+        XCTAssertEqual(result, .failed)
+        XCTAssertNotNil(manager.lastError)
+        XCTAssertEqual(fake.performChangesCallCount, 0)
+    }
+
+    func testPerformRemove_readOnlyAlbum_failsWithoutWriting() async {
+        let fake = FakePHPhotoLibraryAdapter()
+        let manager = AlbumManager(adapter: fake)
+
+        let ok = await manager.performRemove(
+            StubPHAsset(localIdentifier: "asset-1"),
+            from: StubPHAssetCollection(editable: false)
+        )
+
+        XCTAssertFalse(ok)
+        XCTAssertEqual(manager.lastError, "This album can't be changed.")
+        XCTAssertEqual(fake.performChangesCallCount, 0)
+    }
+
     // MARK: - Default-init back-compat (production code constructs AlbumManager() without args)
 
     /// AlbumManager's default initialiser must remain callable without
@@ -334,9 +377,14 @@ final class AlbumManagerTests: XCTestCase {
 // MARK: - StubPHAssetCollection
 //
 // Sibling to `StubPHAsset`. PHAssetCollection is NSObject-backed so it can be
-// subclassed for tests. We don't override any properties — the F-03 tests only
-// pass the instance through to `AlbumManager.performRemove`, which routes
-// membership inspection back into the fake adapter.
+// subclassed for tests. Only the edit capability is overridden; membership
+// inspection goes through the fake adapter.
 final class StubPHAssetCollection: PHAssetCollection, @unchecked Sendable {
+    private var editable = true
     override init() { super.init() }
+    convenience init(editable: Bool) {
+        self.init()
+        self.editable = editable
+    }
+    override func canPerform(_ anOperation: PHCollectionEditOperation) -> Bool { editable }
 }

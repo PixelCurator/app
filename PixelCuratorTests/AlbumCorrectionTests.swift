@@ -7,12 +7,9 @@ final class AlbumCorrectionTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func makeStore() throws -> (ModelContainer, CorrectionStore) {
-        let container = try ModelContainer(
-            for: PhotoEmbedding.self, AlbumCorrection.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
-        return (container, CorrectionStore(context: container.mainContext))
+    private func makeStore() throws -> (TestModelStack, CorrectionStore) {
+        let container = try makeInMemoryStack()
+        return (container, CorrectionStore(context: container.context))
     }
 
     // MARK: - Persistence

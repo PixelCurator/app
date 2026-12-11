@@ -57,7 +57,7 @@ final class EmbeddingIndexerReentryTests: XCTestCase {
         await firstRun.value
         await secondRun.value
 
-        let store = EmbeddingStore(context: container.mainContext)
+        let store = EmbeddingStore(context: container.context)
         let embedded = store.embeddedAssetIDs(modelID: CLIPVariant.bundledDefault.modelID)
         XCTAssertEqual(embedded, Set(["asset-A", "asset-B", "asset-C", "asset-D", "asset-E"]),
                        "Re-entry must embed the full superset; D + E would be dropped without F-07")
@@ -81,7 +81,7 @@ final class EmbeddingIndexerReentryTests: XCTestCase {
         await firstRun.value
         await secondRun.value
 
-        let store = EmbeddingStore(context: container.mainContext)
+        let store = EmbeddingStore(context: container.context)
         let embedded = store.embeddedAssetIDs(modelID: CLIPVariant.bundledDefault.modelID)
         XCTAssertEqual(embedded, Set(["asset-A", "asset-B", "asset-C"]))
     }
@@ -95,14 +95,11 @@ final class EmbeddingIndexerReentryTests: XCTestCase {
     /// end-to-end. `embeddedAssetIDs` does a SwiftData fetch — the iOS
     /// 17.4 simulator (this suite's target) doesn't trigger the N-7
     /// SIGTRAP that affects iOS 26 simulators.
-    fileprivate func makeIndexer() throws -> (ModelContainer, EmbeddingIndexer, FakeEmbedder) {
-        let container = try ModelContainer(
-            for: PhotoEmbedding.self, AlbumCorrection.self, UnindexableAsset.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
+    fileprivate func makeIndexer() throws -> (TestModelStack, EmbeddingIndexer, FakeEmbedder) {
+        let container = try makeInMemoryStack()
         let embedder = FakeEmbedder()
         let indexer = EmbeddingIndexer(
-            context: container.mainContext,
+            context: container.context,
             embedder: embedder,
             modelStore: ModelStore(),
             variant: .bundledDefault,

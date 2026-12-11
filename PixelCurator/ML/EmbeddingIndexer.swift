@@ -61,10 +61,11 @@ final class EmbeddingIndexer {
     ///     synthetic image so the run-loop's skip-on-nil branch is bypassed.
     ///   - alreadyIndexedAssetIDs: Lookup that returns the asset IDs already
     ///     embedded for a given `modelID`. Defaults to a `FetchDescriptor`
-    ///     read via `EmbeddingStore`. Tests override this because the
-    ///     production fetch signal-traps against an in-memory SwiftData store
-    ///     on iOS 26 / macOS 26 (see the equivalent escape hatch in
-    ///     `SortingCoordinator._suppressSuggestionsForTesting`).
+    ///     read via `EmbeddingStore`. Some tests override this with a fixed
+    ///     answer purely to keep pending-set assertions deterministic — the
+    ///     default fetch is not known to trap; the earlier "in-memory fetch
+    ///     traps on iOS 26" report was a test fixture dropping its
+    ///     `ModelContainer` (#91). Whether this seam can go is tracked in #100.
     init(
         context: ModelContext,
         embedder: any ImageEmbedding,
@@ -165,11 +166,11 @@ final class EmbeddingIndexer {
         _cancelRequested = false
 
         // Route the "already indexed" lookup through the injected closure so
-        // tests can substitute an empty / stubbed answer. The production
-        // default reads via `EmbeddingStore(context:).embeddedAssetIDs(modelID:)`,
-        // which SIGTRAPs against an in-memory SwiftData store on iOS 26 /
-        // macOS 26 — see N-7 in the backlog. The closure indirection keeps
-        // production behaviour unchanged while letting tests bypass the trap.
+        // tests can substitute a deterministic answer for timing-sensitive
+        // assertions. The production default reads via
+        // `EmbeddingStore(context:).embeddedAssetIDs(modelID:)`. It was once
+        // believed to trap on OS 26 / macOS; that was a fixture bug (#91).
+        // Seam removal is tracked in #100.
         let alreadyIndexed = alreadyIndexedAssetIDs(variant.modelID)
         let store = EmbeddingStore(context: context)
 

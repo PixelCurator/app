@@ -40,7 +40,7 @@ final class EmbeddingIndexerUnindexableSetTests: XCTestCase {
 
         // Persist the round-1 unindexable records so a fresh indexer (same
         // pattern as a new launch) reads them on round 2.
-        try container.mainContext.save()
+        try container.context.save()
 
         // Round 2: fresh indexer, same assets, same provider. The previously
         // bad assets should now be excluded by the skip-set; the previously
@@ -57,7 +57,7 @@ final class EmbeddingIndexerUnindexableSetTests: XCTestCase {
         XCTAssertEqual(indexer2.indexed, 0)
 
         // Sanity: only the two healthy assets ended up in the embedding store.
-        let store = EmbeddingStore(context: container.mainContext)
+        let store = EmbeddingStore(context: container.context)
         let embedded = store.embeddedAssetIDs(modelID: CLIPVariant.bundledDefault.modelID)
         XCTAssertEqual(embedded, Set(["ok-A", "ok-C"]))
 
@@ -79,7 +79,7 @@ final class EmbeddingIndexerUnindexableSetTests: XCTestCase {
 
         let indexer = makeIndexer(container: container, embedder: embedder, provider: provider)
         await indexer.index(assets: [asset])
-        try container.mainContext.save()
+        try container.context.save()
 
         // Round 2: still nil — should still be skipped.
         let indexer2 = makeIndexer(container: container, embedder: embedder, provider: provider)
@@ -100,7 +100,7 @@ final class EmbeddingIndexerUnindexableSetTests: XCTestCase {
         XCTAssertEqual(count3, 1, "Advanced modificationDate must trigger a retry")
 
         // Successful retry clears the unindexable row.
-        let store = EmbeddingStore(context: container.mainContext)
+        let store = EmbeddingStore(context: container.context)
         let leftovers = store.unindexableRecords(modelID: CLIPVariant.bundledDefault.modelID)
         XCTAssertNil(leftovers["asset-X"], "Successful retry must clear the unindexable record")
     }
@@ -149,21 +149,18 @@ final class EmbeddingIndexerUnindexableSetTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func setUpReentryFixture() throws -> (ModelContainer, FakeEmbedder, ScriptableCGImageProvider) {
-        let container = try ModelContainer(
-            for: PhotoEmbedding.self, AlbumCorrection.self, UnindexableAsset.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
+    private func setUpReentryFixture() throws -> (TestModelStack, FakeEmbedder, ScriptableCGImageProvider) {
+        let container = try makeInMemoryStack()
         return (container, FakeEmbedder(), ScriptableCGImageProvider())
     }
 
     private func makeIndexer(
-        container: ModelContainer,
+        container: TestModelStack,
         embedder: FakeEmbedder,
         provider: ScriptableCGImageProvider
     ) -> EmbeddingIndexer {
         EmbeddingIndexer(
-            context: container.mainContext,
+            context: container.context,
             embedder: embedder,
             modelStore: ModelStore(),
             variant: .bundledDefault,

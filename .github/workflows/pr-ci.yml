@@ -23,6 +23,31 @@
 # Cloud's macOS leg was the only one, and it is the first to stop when the
 # quota runs out. Running it locally surfaced a test-host crash that had gone
 # unnoticed for exactly that reason (#91).
+#
+# Legs (4), each one call of the reusable unit-tests.yml:
+#   ios   job: iOS 18.5 Simulator / macos-15 / Xcode 16.4
+#              iOS 26.5 Simulator / macos-26 / Xcode 26.5
+#   macos job: macOS 15 / macos-15 / Xcode 16.4
+#              macOS 26 / macos-26 / Xcode 26.5
+# macos-15 / Xcode 16.4 is the deployment-target floor; macos-26 / Xcode 26.5
+# is what users run, so OS-26-only bugs (#91) can fail CI.
+#
+# Why the gate jobs: branch protection on main requires two check contexts by
+# exact name, `xcodebuild test (UnitTests plan, iOS Simulator)` and
+# `xcodebuild test (UnitTests plan, macOS)`. Matrix legs get their own names
+# (and reusable-workflow jobs are prefixed with the caller job), so those two
+# names would never be reported and the PR would stay BLOCKED. `ios-required`
+# and `macos-required` report exactly those names and pass only when every leg
+# of their platform succeeded. Legs can then be added, removed or renamed here
+# without touching branch protection. The gates use `if: always()` (not
+# `!cancelled()`): a skipped required check counts as passing, so a skipped or
+# cancelled leg has to fail the gate explicitly.
+#
+# Runner images and their toolchains (actions/runner-images, README of
+# images/macos/macos-15-arm64-Readme.md and macos-26-arm64-Readme.md on main,
+# fetched 2026-12-11):
+#   macos-15: Xcode 16.4, iOS 18.5 simulator, iPhone 16 Pro
+#   macos-26: Xcode 26.5 (default 26.6), iOS 26.5 simulator, iPhone 17 Pro
 name: PR CI
 
 on:
@@ -40,83 +65,93 @@ on:
 permissions:
   contents: read
 
-# Cancel any older in-flight run for the same ref when a new push arrives —
-# matches Xcode Cloud's `autoCancel: true`. Keeps a push-happy branch from
-# holding several macOS runners on results nobody will read.
+# Cancel superseded runs for the same PR ref when a new push arrives — matches
+# Xcode Cloud's `autoCancel: true` and keeps a push-happy branch from holding
+# several macOS runners on results nobody will read. Pushes to `main` are NEVER
+# cancelled: the group includes the sha for non-PR events so back-to-back
+# merges each get their own verdict.
 concurrency:
-  group: pr-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: pr-ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
-    name: xcodebuild test (UnitTests plan, ${{ matrix.platform }})
-    runs-on: macos-15
-    # macOS measured at ~7.5 min for the plan on an M-series laptop; the
-    # hosted runner is slower. 45 min keeps a hang from holding the runner.
-    timeout-minutes: 45
+  ios:
+    name: ios (${{ matrix.label }})
     strategy:
-      # Independent destinations — a macOS failure must not hide the iOS
-      # result, or the other way round.
+      # Independent legs — a failure on one OS/Xcode must not hide the others.
       fail-fast: false
       matrix:
         include:
-          - platform: iOS Simulator
-            slug: ios
-            destination: "platform=iOS Simulator,name=iPhone 16 Pro,OS=latest"
-          - platform: macOS
-            slug: macos
+          - label: iOS 18.5 Simulator, Xcode 16.4
+            slug: ios18
+            runner: macos-15
+            xcode: Xcode_16.4
+            destination: "platform=iOS Simulator,name=iPhone 16 Pro,OS=18.5"
+          - label: iOS 26.5 Simulator, Xcode 26.5
+            slug: ios26
+            runner: macos-26
+            xcode: Xcode_26.5
+            destination: "platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5"
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      label: ${{ matrix.label }}
+      slug: ${{ matrix.slug }}
+      runner: ${{ matrix.runner }}
+      xcode: ${{ matrix.xcode }}
+      destination: ${{ matrix.destination }}
+      ref: ${{ inputs.ref }}
+
+  macos:
+    name: macos (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS 15, Xcode 16.4
+            slug: macos15
+            runner: macos-15
+            xcode: Xcode_16.4
             destination: "platform=macOS"
+          - label: macOS 26, Xcode 26.5
+            slug: macos26
+            runner: macos-26
+            xcode: Xcode_26.5
+            destination: "platform=macOS"
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      label: ${{ matrix.label }}
+      slug: ${{ matrix.slug }}
+      runner: ${{ matrix.runner }}
+      xcode: ${{ matrix.xcode }}
+      destination: ${{ matrix.destination }}
+      ref: ${{ inputs.ref }}
+
+  # Required-check gates. The `name:` values are the contexts branch protection
+  # on main waits for — do not rename them without changing the protection.
+  ios-required:
+    name: xcodebuild test (UnitTests plan, iOS Simulator)
+    needs: ios
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_16.4.app
-
-      - name: Show toolchain
+      - name: Require all iOS legs to succeed
+        env:
+          RESULT: ${{ needs.ios.result }}
         run: |
-          xcodebuild -version
-          swift --version
+          echo "iOS legs result: ${RESULT}"
+          test "${RESULT}" = "success"
 
-      - name: Install xcodegen
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
-        run: xcodegen
-
-      - name: Show available simulators
-        if: matrix.slug == 'ios'
-        run: xcrun simctl list devices available | head -40
-
-      - name: Build for testing
+  macos-required:
+    name: xcodebuild test (UnitTests plan, macOS)
+    needs: macos
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all macOS legs to succeed
+        env:
+          RESULT: ${{ needs.macos.result }}
         run: |
-          set -o pipefail
-          xcodebuild build-for-testing \
-            -project PixelCurator.xcodeproj \
-            -scheme PixelCurator \
-            -destination "${{ matrix.destination }}" \
-            -testPlan UnitTests \
-            -skipPackagePluginValidation \
-            CODE_SIGNING_ALLOWED=NO
-
-      - name: Run UnitTests plan
-        run: |
-          set -o pipefail
-          xcodebuild test-without-building \
-            -project PixelCurator.xcodeproj \
-            -scheme PixelCurator \
-            -destination "${{ matrix.destination }}" \
-            -testPlan UnitTests \
-            -resultBundlePath build/UnitTests.xcresult
-
-      - name: Upload xcresult bundle
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: UnitTests-xcresult-${{ matrix.slug }}
-          path: build/UnitTests.xcresult
-          if-no-files-found: warn
-          retention-days: 7
+          echo "macOS legs result: ${RESULT}"
+          test "${RESULT}" = "success"

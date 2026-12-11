@@ -36,10 +36,11 @@ import SwiftData
 ///   so the cancel signal lands while a real `embed(_:)` is awaiting.
 /// * `CGImageProviding` is stubbed with a 1×1 synthetic image so the
 ///   indexer's run-loop does not skip on nil.
-/// * `alreadyIndexedAssetIDs` is stubbed to return an empty set so the
-///   production `EmbeddingStore.embeddedAssetIDs(modelID:)` fetch — which
-///   SIGTRAPs against an in-memory SwiftData store on iOS 26 / macOS 26
-///   (backlog N-7) — is bypassed entirely.
+/// * `alreadyIndexedAssetIDs` is stubbed to return an empty set to keep the
+///   pending set deterministic for the cancel-timing assertions.
+/// * The `ModelContainer` is retained for the whole test via `TestModelStack`.
+///   The earlier crash on macOS / iOS 26 (N-7, #91) was this fixture dropping
+///   its container while the context was still in use, not a SwiftData bug.
 @MainActor
 final class EmbeddingIndexerVariantSwitchTests: XCTestCase {
 
@@ -90,12 +91,13 @@ final class EmbeddingIndexerVariantSwitchTests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// Retains the container for the lifetime of the test case instance.
+    private var stack: TestModelStack?
+
     private func makeContext() throws -> ModelContext {
-        let container = try ModelContainer(
-            for: PhotoEmbedding.self, AlbumCorrection.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
-        return container.mainContext
+        let stack = try makeInMemoryStack()
+        self.stack = stack
+        return stack.context
     }
 
     private func makeIndexer(
@@ -108,9 +110,7 @@ final class EmbeddingIndexerVariantSwitchTests: XCTestCase {
             modelStore: ModelStore(),
             variant: .bundledDefault,
             cgImageProvider: OnePixelCGImageProvider(),
-            // Bypass the SwiftData fetch that SIGTRAPs on iOS 26 in-memory
-            // contexts (N-7). The empty set means every asset in `pending`
-            // will be embedded.
+            // Deterministic pending set: every asset in `pending` is embedded.
             alreadyIndexedAssetIDs: { _ in [] }
         )
     }
@@ -126,7 +126,6 @@ final class EmbeddingIndexerVariantSwitchTests: XCTestCase {
     /// completed. Otherwise the trailing `context.save()` from the cancelled
     /// run can race a freshly-built replacement indexer over the same context.
     func testCancelAndWaitReturnsOnlyAfterInFlightEmbedCompletes() async throws {
-        try Self.skipIfBlockedByN7()
         let context = try makeContext()
         let embedder = SlowFakeEmbedder(sleepMilliseconds: 50)
         let indexer = makeIndexer(context: context, embedder: embedder)
@@ -136,10 +135,13 @@ final class EmbeddingIndexerVariantSwitchTests: XCTestCase {
         let firstBatch = assets(prefix: "first", count: 8)
         let indexingTask = Task { await indexer.index(assets: firstBatch) }
 
-        // Wait until at least one embed has completed so we know the loop is
-        // genuinely mid-flight and an embed is awaiting on `Task.sleep`.
+        // Wait until one embed has completed AND the next is awaiting on
+        // `Task.sleep`. Checking only the completed count races the gap
+        // between two embeds, where nothing is in flight.
         try await waitUntil(timeout: 2.0) {
-            await embedder.completedEmbedCount >= 1
+            let completed = await embedder.completedEmbedCount
+            let inFlight = await embedder.inFlightEmbedCount
+            return completed >= 1 && inFlight == 1
         }
 
         XCTAssertTrue(indexer.isIndexing, "Indexer should be running mid-flight")
@@ -187,7 +189,6 @@ final class EmbeddingIndexerVariantSwitchTests: XCTestCase {
     /// covers the in-instance equivalent because the same `cancelAndWait()`
     /// guarantee underpins both.
     func testSecondIndexRunAfterCancelStartsWithFreshCounters() async throws {
-        try Self.skipIfBlockedByN7()
         let context = try makeContext()
         let embedder = SlowFakeEmbedder(sleepMilliseconds: 50)
         let indexer = makeIndexer(context: context, embedder: embedder)
@@ -226,35 +227,6 @@ final class EmbeddingIndexerVariantSwitchTests: XCTestCase {
             "Second run should have embedded every asset in its (smaller) batch"
         )
         XCTAssertFalse(indexer.isIndexing, "Second run must report idle on completion")
-    }
-
-    // MARK: - N-7 gate
-
-    /// These two tests trap inside SwiftData (EXC_BREAKPOINT / SIGTRAP) on
-    /// the cancel path — backlog N-7, issue #91. The faulting frame is a
-    /// SwiftData call under `EmbeddingStore.unindexableRecords(modelID:)`,
-    /// reached from `EmbeddingIndexer.runIndex(assets:)`.
-    ///
-    /// Where it happens, measured:
-    ///
-    ///     iOS 18 simulator (CI, Xcode 16.4)   passes
-    ///     iOS 26 simulator                    traps  (original N-7 report)
-    ///     macOS 15 (CI hosted runner)         crashes the test host
-    ///     macOS 26 (local)                    crashes the test host
-    ///
-    /// So on macOS it is not tied to OS 26 at all. The guard used to be
-    /// `#if targetEnvironment(simulator)` plus an OS 26 check, which never
-    /// fired on macOS; nothing ran the macOS destination until PR CI got a
-    /// macOS leg, so the crash went unseen. The iOS 18 leg still executes both
-    /// tests, which is the only real coverage of this path today.
-    private static func skipIfBlockedByN7() throws {
-        #if os(macOS)
-        throw XCTSkip("Skipped on macOS: SwiftData trap under EmbeddingStore.unindexableRecords (N-7, #91).")
-        #else
-        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 {
-            throw XCTSkip("Skipped on iOS 26+: SwiftData trap under EmbeddingStore.unindexableRecords (N-7, #91).")
-        }
-        #endif
     }
 
     // MARK: - Polling helper

@@ -25,12 +25,9 @@ final class EmbeddingStorePerformanceTests: XCTestCase {
     /// Builds an in-memory SwiftData container holding `count` `PhotoEmbedding`
     /// rows for `modelID`. Vectors are small (8-dim) so the test cost is
     /// dominated by SwiftData fetch/filter, not vector blob serialisation.
-    private func makeSeededStore(count: Int) throws -> (ModelContainer, EmbeddingStore) {
-        let container = try ModelContainer(
-            for: PhotoEmbedding.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
-        let store = EmbeddingStore(context: container.mainContext)
+    private func makeSeededStore(count: Int) throws -> (TestModelStack, EmbeddingStore) {
+        let container = try makeInMemoryStack()
+        let store = EmbeddingStore(context: container.context)
         // Synthetic vectors — we never decode them in these tests; they only
         // pad the row size to a realistic shape.
         let vector: [Float] = [0.1, 0.2, 0.3, 0.4, -0.1, -0.2, -0.3, -0.4]
@@ -42,7 +39,7 @@ final class EmbeddingStorePerformanceTests: XCTestCase {
                 assetModificationDate: nil
             )
         }
-        try? container.mainContext.save()
+        try? container.context.save()
         return (container, store)
     }
 
@@ -120,11 +117,8 @@ final class EmbeddingStorePerformanceTests: XCTestCase {
     /// indexer slow-down, which the user perceives as fewer photos/second
     /// while the lock overlay is up.
     func testUpsert_100Writes_FreshStore() throws {
-        let container = try ModelContainer(
-            for: PhotoEmbedding.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
-        let store = EmbeddingStore(context: container.mainContext)
+        let container = try makeInMemoryStack()
+        let store = EmbeddingStore(context: container.context)
         let vector: [Float] = [0.1, 0.2, 0.3, 0.4, -0.1, -0.2, -0.3, -0.4]
 
         measure(metrics: [XCTClockMetric()]) {

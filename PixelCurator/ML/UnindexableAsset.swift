@@ -28,14 +28,12 @@ import SwiftData
 /// honest: a future variant whose pre-processing differs (e.g. a model
 /// that accepts depth maps) could legitimately re-classify the asset.
 ///
-/// ## Schema wiring (open follow-up)
+/// ## Schema wiring
 ///
-/// `pixelcurator-expert` owns `PixelCuratorApp.modelContainer`. Until that
-/// container's schema is extended with `UnindexableAsset.self`, this type
-/// is functional in tests (which construct their own containers) but
-/// no-ops in production — `EmbeddingStore` traps cleanly and falls back
-/// to an in-process `Set` so the runtime never crashes. Flag for the
-/// orchestrator to add this model to the shared `ModelContainer`.
+/// `UnindexableAsset.self` is part of `PixelCuratorApp.modelContainer`'s
+/// schema (wired in #78, alongside `PhotoEmbedding.self` and
+/// `AlbumCorrection.self`). This type is fully functional in production, not
+/// just in tests.
 @Model
 final class UnindexableAsset {
 

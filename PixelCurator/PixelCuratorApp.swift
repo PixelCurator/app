@@ -79,7 +79,7 @@ struct PixelCuratorApp: App {
 
     init() {
         do {
-            modelContainer = try ModelContainer(for: PhotoEmbedding.self, AlbumCorrection.self, UnindexableAsset.self)
+            modelContainer = try ModelContainer(for: AppSchema.schema)
         } catch {
             fatalError("PixelCurator: failed to create the shared ModelContainer: \(error)")
         }

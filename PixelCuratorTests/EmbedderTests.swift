@@ -100,12 +100,9 @@ final class EmbedderTests: XCTestCase {
         let url = try await modelURL()
         let embedder = try await Embedder(modelURL: url)
 
-        let container = try ModelContainer(
-            for: PhotoEmbedding.self, AlbumCorrection.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
+        let container = try makeInMemoryStack()
         let indexer = EmbeddingIndexer(
-            context: container.mainContext,
+            context: container.context,
             embedder: embedder,
             modelStore: ModelStore(),
             variant: .bundledDefault
@@ -118,7 +115,7 @@ final class EmbedderTests: XCTestCase {
             group.addTask { await indexer.waitForCompletion() }
             group.addTask {
                 try await Task.sleep(nanoseconds: 1_000_000_000)
-                throw XCTSkip("waitForCompletion() did not return within 1s on an idle indexer")
+                XCTFail("waitForCompletion() did not return within 1s on an idle indexer")
             }
             try await group.next()
             group.cancelAll()
@@ -128,7 +125,7 @@ final class EmbedderTests: XCTestCase {
             group.addTask { await indexer.cancelAndWait() }
             group.addTask {
                 try await Task.sleep(nanoseconds: 1_000_000_000)
-                throw XCTSkip("cancelAndWait() did not return within 1s on an idle indexer")
+                XCTFail("cancelAndWait() did not return within 1s on an idle indexer")
             }
             try await group.next()
             group.cancelAll()

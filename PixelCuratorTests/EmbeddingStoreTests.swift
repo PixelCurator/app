@@ -8,12 +8,9 @@ final class EmbeddingStoreTests: XCTestCase {
     // MARK: - Helpers
 
     /// Builds an in-memory SwiftData container holding only `PhotoEmbedding`.
-    private func makeInMemoryStore() throws -> (ModelContainer, EmbeddingStore) {
-        let container = try ModelContainer(
-            for: PhotoEmbedding.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
-        let store = EmbeddingStore(context: container.mainContext)
+    private func makeInMemoryStore() throws -> (TestModelStack, EmbeddingStore) {
+        let container = try makeInMemoryStack()
+        let store = EmbeddingStore(context: container.context)
         return (container, store)
     }
 

@@ -53,8 +53,8 @@ enum AlbumMover {
     ///     `localIdentifier` is used for the remove so duplicate-named source
     ///     albums can never have their membership mutated by mistake.
     ///   - target: A pair of (`localIdentifier`, `title`) for the target album.
-    ///     `localIdentifier` is used for the rollback path so the rollback
-    ///     remove cannot misroute either.
+    ///     `localIdentifier` is used for the assign and for the rollback, so
+    ///     both address the same album even if titles are duplicated.
     ///   - operations: The `AlbumOperations` backend. In production this is
     ///     the live `AlbumManager`; in tests it is a mock.
     static func move(
@@ -63,7 +63,7 @@ enum AlbumMover {
         to target: (id: String, title: String),
         via operations: any AlbumOperations
     ) async -> MoveOutcome {
-        let added = await operations.assign(asset, toAlbumNamed: target.title)
+        let added = await operations.assign(asset, toAlbumWithID: target.id)
         guard added else {
             // assign failed — asset is still only in source, nothing to roll back.
             return .assignFailed(targetTitle: target.title, message: nil)

@@ -188,9 +188,9 @@ struct PhotoGridView: View {
                     asset: item.asset,
                     allAlbums: albums.albums,
                     sortingCoordinator: sortingCoordinator,
-                    onAssign: { albumName in
+                    onAssign: { albumName, albumID in
                         selectedAsset = item.asset
-                        assign(to: albumName)
+                        assign(to: albumName, albumID: albumID)
                     }
                 )
             }
@@ -311,10 +311,16 @@ struct PhotoGridView: View {
 
     // MARK: - Album assignment
 
-    private func assign(to albumName: String) {
+    /// `albumID` is `nil` for suggestions, which only carry a title.
+    private func assign(to albumName: String, albumID: String?) {
         guard let asset = selectedAsset else { return }
         Task {
-            let result = await albums.assignAndResolve(asset, toAlbumNamed: albumName)
+            let result: AlbumManager.AssignResult
+            if let albumID {
+                result = await albums.assignAndResolve(asset, toAlbumWithID: albumID)
+            } else {
+                result = await albums.assignAndResolve(asset, toAlbumNamed: albumName)
+            }
             let ok: Bool
             switch result {
             case .added(let albumID):
@@ -369,7 +375,7 @@ private struct AssignSuggestionSheet: View {
     let asset: PHAsset
     let allAlbums: [AlbumManager.Album]
     let sortingCoordinator: SortingCoordinator?
-    let onAssign: (String) -> Void
+    let onAssign: (_ title: String, _ albumID: String?) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var suggestions: [AlbumSuggestion] = []
@@ -382,7 +388,7 @@ private struct AssignSuggestionSheet: View {
                     Section("Top Suggestions") {
                         ForEach(suggestions.prefix(5)) { suggestion in
                             Button {
-                                onAssign(suggestion.albumTitle)
+                                onAssign(suggestion.albumTitle, nil)
                                 dismiss()
                             } label: {
                                 HStack {
@@ -417,7 +423,7 @@ private struct AssignSuggestionSheet: View {
                     Section("All Albums") {
                         ForEach(allAlbums) { album in
                             Button {
-                                onAssign(album.title)
+                                onAssign(album.title, album.id)
                                 dismiss()
                             } label: {
                                 Text(album.title)

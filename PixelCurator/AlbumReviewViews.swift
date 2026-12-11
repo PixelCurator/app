@@ -142,7 +142,7 @@ struct AlbumDetailView: View {
             if let asset = selectedAsset {
                 Button("Remove from \"\(album.title)\"", role: .destructive) {
                     Task {
-                        _ = await albumManager.remove(asset, fromAlbumNamed: album.title)
+                        _ = await albumManager.remove(asset, fromAlbumWithID: album.id)
                         await loadAssets()
                     }
                 }

@@ -412,7 +412,7 @@ private struct AssignSuggestionSheet: View {
                     }
                 } else {
                     Section {
-                        Text("No suggestions yet — indexing may still be running")
+                        Text("No suggestions for this photo yet")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }

@@ -441,22 +441,22 @@
         }
       }
     },
+    "No suggestions for this photo yet": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch keine Vorschläge für dieses Foto"
+          }
+        }
+      }
+    },
     "No suggestions yet — add photos to albums to train suggestions.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Noch keine Vorschläge – füge Fotos zu Alben hinzu, um Vorschläge zu trainieren."
-          }
-        }
-      }
-    },
-    "No suggestions yet — indexing may still be running": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Noch keine Vorschläge – Indizierung läuft möglicherweise noch"
           }
         }
       }

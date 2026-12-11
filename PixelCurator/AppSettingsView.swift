@@ -165,6 +165,8 @@ struct AppSettingsView: View {
         // 3. Re-index everything. `indexer.index(assets:)` sets `isIndexing = true`
         //    which the top-level lock overlay observes and presents itself.
         //    Background-task wrapping lives in PixelCuratorApp, not here.
+        //    Rebuilding is an explicit request, so it lifts an earlier pause.
+        indexer.resume()
         await indexer.index(assets: library.assets)
     }
 }

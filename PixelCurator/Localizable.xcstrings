@@ -231,6 +231,16 @@
         }
       }
     },
+    "Resume indexing": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indizierung fortsetzen"
+          }
+        }
+      }
+    },
     "Settings": {
       "localizations": {
         "de": {
@@ -457,6 +467,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Noch keine Vorschläge – füge Fotos zu Alben hinzu, um Vorschläge zu trainieren."
+          }
+        }
+      }
+    },
+    "Pause indexing": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indizierung pausieren"
           }
         }
       }

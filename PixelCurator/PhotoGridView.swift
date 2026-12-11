@@ -125,6 +125,17 @@ struct PhotoGridView: View {
                 }
                 #endif
 
+                if let indexer, indexer.isPaused, !indexer.isIndexing {
+                    ToolbarItem(placement: .automatic) {
+                        Button("Resume indexing", systemImage: "play.circle") {
+                            guard !isSwitchingVariant else { return }
+                            indexer.resume()
+                            Task { await indexer.index(assets: library.assets) }
+                        }
+                        .accessibilityIdentifier("indexing-resume-button")
+                    }
+                }
+
                 if let indexer, indexer.isIndexing {
                     #if os(iOS)
                     ToolbarItem(placement: .principal) {

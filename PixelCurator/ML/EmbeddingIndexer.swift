@@ -25,6 +25,10 @@ final class EmbeddingIndexer {
     /// `true` while an indexing run is in flight.
     var isIndexing: Bool = false
 
+    /// `true` after the user paused indexing. `index(assets:)` does nothing
+    /// until `resume()`. Not persisted: the next launch indexes again.
+    private(set) var isPaused: Bool = false
+
     // MARK: - Private state
 
     private var _cancelRequested = false
@@ -122,6 +126,7 @@ final class EmbeddingIndexer {
         // `assets` so the skip-set logic in `runIndex` picks up exactly the
         // delta and re-embeds nothing. The skip-set fetch is cheap
         // (`embeddedAssetIDs` already returns O(rows-in-variant)).
+        guard !isPaused else { return }
         if let inFlight = currentTask, !inFlight.isCancelled, isIndexing {
             await inFlight.value
             await index(assets: assets)
@@ -144,6 +149,19 @@ final class EmbeddingIndexer {
     /// writes will race the replacement.
     func cancelIndexing() {
         _cancelRequested = true
+    }
+
+    /// Stops after the current asset and keeps later `index(assets:)` calls
+    /// from restarting. Embeddings stored so far are kept.
+    func pause() {
+        isPaused = true
+        cancelIndexing()
+    }
+
+    /// Lifts the pause. The caller starts the run with `index(assets:)`, which
+    /// skips what is already indexed.
+    func resume() {
+        isPaused = false
     }
 
     /// Awaits the in-flight `index(assets:)` task, if any. Returns immediately
@@ -198,7 +216,7 @@ final class EmbeddingIndexer {
 
         for asset in pending {
             // Respect both explicit cancellation and Swift structured-concurrency cancellation.
-            if _cancelRequested || Task.isCancelled { break }
+            if _cancelRequested || isPaused || Task.isCancelled { break }
 
             guard let cgImage = await cgImageProvider.cgImage(for: asset) else {
                 // F-22: record the failure so the next run's `pending` filter

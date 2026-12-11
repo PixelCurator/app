@@ -12,8 +12,7 @@ import AppKit
 ///
 /// Wired from `PixelCuratorApp.body` as a `.fullScreenCover` (iOS) or `.sheet`
 /// (macOS) bound to `indexer.isIndexing` — it cannot be dismissed by swiping or
-/// tapping outside because the rebuild must finish before the user can interact
-/// with the app.
+/// tapping outside. The "Pause indexing" button stops the run and closes it.
 ///
 /// Design:
 ///   - Blurred backdrop (`.ultraThinMaterial` + dark overlay) so content peeks
@@ -215,6 +214,11 @@ struct IndexingLockOverlay: View {
                 .font(.footnote)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
+
+            // The only way out of the overlay before the run finishes.
+            Button("Pause indexing") { indexer.pause() }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("indexing-pause-button")
 
             // B-4 / F-14 resume note. Only visible when the overlay reappears
             // after a long suspension gap; auto-hides after a few seconds.

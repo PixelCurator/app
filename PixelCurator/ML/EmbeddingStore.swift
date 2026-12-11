@@ -48,7 +48,7 @@ struct EmbeddingStore {
 
     /// Returns the embedding for `(assetID, modelID)`, or `nil` if not indexed yet.
     func embedding(assetID: String, modelID: String) -> PhotoEmbedding? {
-        // NOTE: in-Swift filter avoids a SwiftData #Predicate trap on iOS 26; revisit when fixed.
+        // NOTE: in-Swift filter instead of #Predicate; originally attributed to an iOS 26 trap, possibly the #91 fixture bug — re-test in #100.
         let compositeKey = "\(assetID)|\(modelID)"
         let all = (try? context.fetch(FetchDescriptor<PhotoEmbedding>())) ?? []
         return all.first { $0.key == compositeKey }
@@ -56,7 +56,7 @@ struct EmbeddingStore {
 
     /// Returns all embeddings produced by `modelID`.
     func allEmbeddings(modelID: String) -> [PhotoEmbedding] {
-        // NOTE: in-Swift filter avoids a SwiftData #Predicate trap on iOS 26; revisit when fixed.
+        // NOTE: in-Swift filter instead of #Predicate; originally attributed to an iOS 26 trap, possibly the #91 fixture bug — re-test in #100.
         let all = (try? context.fetch(FetchDescriptor<PhotoEmbedding>())) ?? []
         return all.filter { $0.modelID == modelID }
     }
@@ -92,7 +92,7 @@ struct EmbeddingStore {
     /// not call `context.save()` — the caller owns the context's save cadence.
     @discardableResult
     func prune(keeping livingAssetIDs: Set<String>) -> Int {
-        // NOTE: in-Swift filter avoids a SwiftData #Predicate trap on iOS 26.
+        // NOTE: in-Swift filter instead of #Predicate; originally attributed to an iOS 26 trap, possibly the #91 fixture bug — re-test in #100.
         let all = (try? context.fetch(FetchDescriptor<PhotoEmbedding>())) ?? []
         var deleted = 0
         for row in all where !livingAssetIDs.contains(row.assetID) {
@@ -107,13 +107,14 @@ struct EmbeddingStore {
     /// Returns every persisted `UnindexableAsset` for `modelID`, keyed by
     /// `assetID` for O(1) lookup by the indexer.
     ///
-    /// Returns an empty dictionary if the container's schema lacks
-    /// `UnindexableAsset.self` (production today, until the orchestrator
-    /// wires the model into the shared `ModelContainer`). This degrades
-    /// behaviour to "no persistence" rather than crashing — the F-22 loop
-    /// will still re-attempt each launch, but never trap.
+    /// `UnindexableAsset.self` has been part of `PixelCuratorApp.modelContainer`'s
+    /// schema since #78; the `try?` below is defensive only (e.g. a future
+    /// schema/container mismatch), not a documented production gap. See #91
+    /// for a case that looked like a fetch-time trap here but was actually a
+    /// test fixture dropping its `ModelContainer` while the `ModelContext`
+    /// was still in use — not a schema issue.
     func unindexableRecords(modelID: String) -> [String: UnindexableAsset] {
-        // NOTE: in-Swift filter avoids a SwiftData #Predicate trap on iOS 26.
+        // NOTE: in-Swift filter instead of #Predicate; originally attributed to an iOS 26 trap, possibly the #91 fixture bug — re-test in #100.
         guard let all = try? context.fetch(FetchDescriptor<UnindexableAsset>()) else {
             return [:]
         }

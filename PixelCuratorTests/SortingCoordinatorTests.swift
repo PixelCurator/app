@@ -342,7 +342,7 @@ final class SortingCoordinatorAssignPathTests: XCTestCase {
     /// the appropriate number of times (which exercises the real `advance()`
     /// path and proves `recomputeSuggestions` is safe against the mock source).
     private func makeCoordinator(
-        resolver: MockAssignResolver,
+        resolver: any AssignResolving,
         seedAssets: [PHAsset] = [],
         seedIndex: Int = 0
     ) -> (SortingCoordinator, AlbumManager) {
@@ -617,6 +617,240 @@ final class SortingCoordinatorAssignPathTests: XCTestCase {
                        "The user must stay on the same photo after a batch-assign that removed " +
                        "earlier queue entries")
         XCTAssertTrue(coordinator.isSorting, "Session still active — queue is not empty")
+    }
+
+    // MARK: - 9. Outcome + error token (A1-02)
+
+    func testAssignToFailure_returnsFailed_andRecordsNothing() async throws {
+        let resolver = MockAssignResolver()
+        resolver.results = [.failed]
+        let (coordinator, _) = makeCoordinator(
+            resolver: resolver,
+            seedAssets: [StubPHAsset(localIdentifier: "asset-1"), StubPHAsset(localIdentifier: "asset-2")]
+        )
+
+        let outcome = await coordinator.assignTo(albumNamed: "Family")
+
+        XCTAssertEqual(outcome, .failed, "A failed write must not report success (no 'Added to X' toast)")
+        XCTAssertEqual(coordinator.currentIndex, 0)
+        XCTAssertEqual(coordinator.sortedCount, 0)
+        XCTAssertEqual(coordinator.decisionLog.undoStack.count, 0)
+        XCTAssertFalse(coordinator.isAssigning, "The in-flight flag must be released after a failure")
+    }
+
+    func testAcceptFailure_returnsFailed() async throws {
+        let resolver = MockAssignResolver()
+        resolver.results = [.failed]
+        let (coordinator, _) = makeCoordinator(
+            resolver: resolver,
+            seedAssets: [StubPHAsset(localIdentifier: "asset-1")]
+        )
+
+        let outcome = await coordinator.accept(suggestion(album: "Vacation"))
+
+        XCTAssertEqual(outcome, .failed)
+        XCTAssertEqual(coordinator.decisionLog.undoStack.count, 0)
+    }
+
+    func testAssignToSuccess_andAlreadyMember_returnAssigned() async throws {
+        let resolver = MockAssignResolver()
+        resolver.results = [.added(albumID: "a"), .alreadyMember(albumID: "a")]
+        let (coordinator, _) = makeCoordinator(
+            resolver: resolver,
+            seedAssets: [StubPHAsset(localIdentifier: "asset-1"), StubPHAsset(localIdentifier: "asset-2")]
+        )
+
+        let first = await coordinator.assignTo(albumNamed: "Family")
+        let second = await coordinator.assignTo(albumNamed: "Family")
+
+        XCTAssertEqual(first, .assigned)
+        XCTAssertEqual(second, .assigned, ".alreadyMember is a success: the photo leaves the inbox")
+    }
+
+    /// The same error message twice in a row must be observable twice. The
+    /// message string does not change between the two failures, so the view
+    /// observes `assignFailureCount` instead.
+    func testSameErrorTwice_bumpsFailureCounterEachTime() async throws {
+        let resolver = MockAssignResolver()
+        resolver.results = [.failed, .failed]
+        resolver.failureError = "Photos is busy"
+        let (coordinator, _) = makeCoordinator(
+            resolver: resolver,
+            seedAssets: [StubPHAsset(localIdentifier: "asset-1")]
+        )
+        XCTAssertEqual(coordinator.assignFailureCount, 0)
+
+        await coordinator.assignTo(albumNamed: "Family")
+        let afterFirst = coordinator.assignFailureCount
+        let messageAfterFirst = coordinator.lastAssignError
+
+        await coordinator.assignTo(albumNamed: "Family")
+        let afterSecond = coordinator.assignFailureCount
+
+        XCTAssertEqual(messageAfterFirst, "Photos is busy")
+        XCTAssertEqual(coordinator.lastAssignError, messageAfterFirst,
+                       "Precondition: the message is identical, so the string alone cannot signal the repeat")
+        XCTAssertEqual(afterFirst, 1)
+        XCTAssertEqual(afterSecond, 2, "A repeated identical error must still change the observed token")
+    }
+
+    func testSuccessDoesNotBumpFailureCounter() async throws {
+        let resolver = MockAssignResolver()
+        resolver.results = [.failed, .added(albumID: "a")]
+        let (coordinator, _) = makeCoordinator(
+            resolver: resolver,
+            seedAssets: [StubPHAsset(localIdentifier: "asset-1"), StubPHAsset(localIdentifier: "asset-2")]
+        )
+
+        await coordinator.assignTo(albumNamed: "Family")
+        await coordinator.assignTo(albumNamed: "Family")
+
+        XCTAssertEqual(coordinator.assignFailureCount, 1)
+        XCTAssertNil(coordinator.lastAssignError, "Success clears the message")
+    }
+
+    func testBatchAssign_bumpsFailureCounterPerFailedAsset() async throws {
+        let resolver = MockAssignResolver()
+        resolver.results = [.failed, .added(albumID: "a"), .failed]
+        resolver.failureError = "Same error"
+        let assets = (1...3).map { StubPHAsset(localIdentifier: "asset-\($0)") }
+        let (coordinator, _) = makeCoordinator(resolver: resolver, seedAssets: assets)
+
+        let assigned = await coordinator.batchAssign(assets, toAlbumNamed: "Trip")
+
+        XCTAssertEqual(assigned, 1)
+        XCTAssertEqual(coordinator.assignFailureCount, 2)
+        XCTAssertFalse(coordinator.isAssigning)
+    }
+
+    // MARK: - 10. Re-entrancy (A1-06)
+
+    /// Waits (cooperatively, on the main actor) until the resolver has a
+    /// suspended call, then lets any competing tasks run a few more turns.
+    private func waitForSuspendedCall(_ resolver: SuspendingAssignResolver) async {
+        var spins = 0
+        while resolver.pendingCount == 0 && spins < 1000 {
+            await Task.yield()
+            spins += 1
+        }
+        for _ in 0..<10 { await Task.yield() }
+    }
+
+    func testDoubleTapAssignTo_runsOneAssign_oneAdvance_oneUndoEntry() async throws {
+        let resolver = SuspendingAssignResolver()
+        let (coordinator, _) = makeCoordinator(
+            resolver: resolver,
+            seedAssets: [
+                StubPHAsset(localIdentifier: "asset-1"),
+                StubPHAsset(localIdentifier: "asset-2"),
+                StubPHAsset(localIdentifier: "asset-3"),
+            ]
+        )
+
+        let first = Task { await coordinator.assignTo(albumNamed: "Family") }
+        let second = Task { await coordinator.assignTo(albumNamed: "Family") }
+        await waitForSuspendedCall(resolver)
+        resolver.release()
+        let outcomes = [await first.value, await second.value]
+
+        XCTAssertEqual(resolver.calls.count, 1, "The second tap must not reach PhotoKit")
+        XCTAssertEqual(outcomes.filter { $0 == .assigned }.count, 1)
+        XCTAssertEqual(outcomes.filter { $0 == .ignored }.count, 1)
+        XCTAssertEqual(coordinator.currentIndex, 1, "Exactly one advance — no photo skipped")
+        XCTAssertEqual(coordinator.current?.localIdentifier, "asset-2")
+        XCTAssertEqual(coordinator.sortedCount, 1)
+        XCTAssertEqual(coordinator.decisionLog.undoStack.count, 1, "Exactly one undo entry")
+        XCTAssertFalse(coordinator.isAssigning)
+    }
+
+    func testDoubleTapAcceptThenAssignTo_runsOneAssign() async throws {
+        let resolver = SuspendingAssignResolver()
+        let (coordinator, _) = makeCoordinator(
+            resolver: resolver,
+            seedAssets: [StubPHAsset(localIdentifier: "asset-1"), StubPHAsset(localIdentifier: "asset-2")]
+        )
+
+        let first = Task { await coordinator.accept(self.suggestion(album: "Vacation")) }
+        let second = Task { await coordinator.assignTo(albumNamed: "Family") }
+        await waitForSuspendedCall(resolver)
+        resolver.release()
+        _ = await (first.value, second.value)
+
+        XCTAssertEqual(resolver.calls.map(\.albumName), ["Vacation"])
+        XCTAssertEqual(coordinator.currentIndex, 1)
+        XCTAssertEqual(coordinator.decisionLog.undoStack.count, 1)
+    }
+
+    func testBatchAssignWhileSingleAssignInFlight_isIgnored() async throws {
+        let resolver = SuspendingAssignResolver()
+        let assets = [StubPHAsset(localIdentifier: "asset-1"), StubPHAsset(localIdentifier: "asset-2")]
+        let (coordinator, _) = makeCoordinator(resolver: resolver, seedAssets: assets)
+
+        let single = Task { await coordinator.assignTo(albumNamed: "Family") }
+        await waitForSuspendedCall(resolver)
+        let batched = await coordinator.batchAssign(assets, toAlbumNamed: "Trip")
+        resolver.release()
+        _ = await single.value
+
+        XCTAssertEqual(batched, 0, "A batch must not interleave with an in-flight assign")
+        XCTAssertEqual(resolver.calls.count, 1)
+        XCTAssertEqual(coordinator.decisionLog.undoStack.count, 1)
+    }
+
+    /// A skip while the write is in flight moves the cursor; the late assign
+    /// completion must not advance a second time and skip an unrelated photo.
+    func testSkipDuringInFlightAssign_doesNotDoubleAdvance() async throws {
+        let resolver = SuspendingAssignResolver()
+        let (coordinator, _) = makeCoordinator(
+            resolver: resolver,
+            seedAssets: [
+                StubPHAsset(localIdentifier: "asset-1"),
+                StubPHAsset(localIdentifier: "asset-2"),
+                StubPHAsset(localIdentifier: "asset-3"),
+            ]
+        )
+
+        let single = Task { await coordinator.assignTo(albumNamed: "Family") }
+        await waitForSuspendedCall(resolver)
+        coordinator.skip()   // cursor now on asset-2
+        resolver.release()
+        _ = await single.value
+
+        XCTAssertEqual(coordinator.current?.localIdentifier, "asset-2",
+                       "The completion must not advance past the photo the user skipped to")
+        XCTAssertEqual(coordinator.decisionLog.undoStack.count, 1)
+    }
+}
+
+// MARK: - SuspendingAssignResolver
+//
+// Suspends every `assignAndResolve` call until `release()`, so tests can start
+// two assigns before either completes (the double-tap window of A1-06).
+
+@MainActor
+final class SuspendingAssignResolver: AssignResolving {
+    private(set) var calls: [MockAssignResolver.Call] = []
+    var lastError: String?
+    var result: AlbumManager.AssignResult = .added(albumID: "album-default")
+
+    private var pending: [CheckedContinuation<Void, Never>] = []
+    private var isOpen = false
+    var pendingCount: Int { pending.count }
+
+    /// Resumes every suspended call and lets later calls pass straight through.
+    func release() {
+        isOpen = true
+        let waiting = pending
+        pending = []
+        waiting.forEach { $0.resume() }
+    }
+
+    func assignAndResolve(_ asset: PHAsset, toAlbumNamed name: String) async -> AlbumManager.AssignResult {
+        calls.append(.init(assetID: asset.localIdentifier, albumName: name))
+        if !isOpen {
+            await withCheckedContinuation { pending.append($0) }
+        }
+        return result
     }
 }
 

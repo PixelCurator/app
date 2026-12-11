@@ -146,6 +146,16 @@ struct SortingInboxView: View {
             .sheet(isPresented: $showNewAlbumSheet) {
                 newAlbumNameSheet
             }
+            // React to assign errors. Observes the failure COUNTER, not the
+            // message: a retry that fails with the identical message leaves
+            // `lastAssignError` unchanged, so onChange on it would stay silent.
+            // Attached here (not on `reviewCard`) so batch-assign failures in
+            // the selection grid are surfaced too.
+            .onChange(of: coordinator.assignFailureCount) { _, _ in
+                if let error = coordinator.lastAssignError {
+                    Task { await showToast(.verbatim(error)) }
+                }
+            }
         }
         .task {
             coordinator.buildQueue()
@@ -261,7 +271,11 @@ struct SortingInboxView: View {
                         let n = await coordinator.batchAssign(assets, toAlbumNamed: chosenTitle)
                         selectedIDs.removeAll()
                         isSelecting = false
-                        await showToast(.localized("Added \(n) to \(chosenTitle)"))
+                        // n == 0 means every write failed (or the call was
+                        // ignored); the failure toast covers it.
+                        if n > 0 {
+                            await showToast(.localized("Added \(n) to \(chosenTitle)"))
+                        }
                     }
                 }
             }
@@ -272,7 +286,11 @@ struct SortingInboxView: View {
                         let n = await coordinator.batchAssign(assets, toAlbumNamed: chosenTitle)
                         selectedIDs.removeAll()
                         isSelecting = false
-                        await showToast(.localized("Added \(n) to \(chosenTitle)"))
+                        // n == 0 means every write failed (or the call was
+                        // ignored); the failure toast covers it.
+                        if n > 0 {
+                            await showToast(.localized("Added \(n) to \(chosenTitle)"))
+                        }
                     }
                 }
             }
@@ -344,26 +362,26 @@ struct SortingInboxView: View {
             ForEach(coordinator.albumManager.albums.prefix(12)) { album in
                 Button(album.title) {
                     Task {
-                        await coordinator.assignTo(albumNamed: album.title)
-                        await showToast(.localized("Added to \(album.title)"))
+                        // Toast success only when the write succeeded; failures
+                        // are surfaced by the `assignFailureCount` observer.
+                        let outcome = await coordinator.assignTo(albumNamed: album.title)
+                        if outcome == .assigned {
+                            await showToast(.localized("Added to \(album.title)"))
+                        }
                     }
                 }
             }
             Button("New album…") {
                 presentNewAlbumSheet { chosenTitle in
                     Task {
-                        await coordinator.assignTo(albumNamed: chosenTitle)
-                        await showToast(.localized("Added to \(chosenTitle)"))
+                        let outcome = await coordinator.assignTo(albumNamed: chosenTitle)
+                        if outcome == .assigned {
+                            await showToast(.localized("Added to \(chosenTitle)"))
+                        }
                     }
                 }
             }
             Button("Cancel", role: .cancel) {}
-        }
-        // React to assign errors
-        .onChange(of: coordinator.lastAssignError) { _, error in
-            if let error {
-                Task { await showToast(.verbatim(error)) }
-            }
         }
         // Undo feedback
         .onChange(of: coordinator.decisionLog.lastUndoneAlbumName) { _, name in
@@ -465,8 +483,10 @@ struct SortingInboxView: View {
                 ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
                     SuggestionChip(suggestion: suggestion) {
                         Task {
-                            await coordinator.accept(suggestion)
-                            await showToast(.localized("Added to \(suggestion.albumTitle)"))
+                            let outcome = await coordinator.accept(suggestion)
+                            if outcome == .assigned {
+                                await showToast(.localized("Added to \(suggestion.albumTitle)"))
+                            }
                         }
                     }
                     .transition(reduceMotion ? PCTransition.opacityOnly : PCTransition.scaleOpacity)

@@ -64,8 +64,32 @@ final class SortingCoordinator {
     /// Number of photos actioned (accepted or assigned) in this session.
     private(set) var sortedCount: Int = 0
 
-    /// Error from the most recent assign operation, or nil.
+    /// Error from the most recent assign operation, or nil. Cleared on the next
+    /// successful assign. Do NOT observe this alone to surface errors: a retry
+    /// that fails with the same message leaves the value unchanged, so
+    /// `onChange` never fires. Observe `assignFailureCount` instead.
     var lastAssignError: String?
+
+    /// Monotonic counter bumped once for every failed assign (single or per
+    /// failed asset in a batch). Views observe this as an error token so the
+    /// same message twice in a row is still observable twice (A1-02).
+    private(set) var assignFailureCount: Int = 0
+
+    /// `true` while an assign (single or batch) is awaiting PhotoKit. Re-entrant
+    /// `accept` / `assignTo` / `batchAssign` calls are ignored while set, so a
+    /// double-tap cannot assign, advance and record undo twice (A1-06).
+    private(set) var isAssigning: Bool = false
+
+    /// Result of a single-photo assign (`accept` / `assignTo`). Callers toast
+    /// success only for `.assigned`.
+    enum AssignOutcome: Equatable {
+        /// The photo is in the album (newly added or already a member).
+        case assigned
+        /// The write failed; the photo stays current. See `lastAssignError`.
+        case failed
+        /// Nothing happened: no current photo, or another assign is in flight.
+        case ignored
+    }
 
     // MARK: - Computed
 
@@ -202,32 +226,10 @@ final class SortingCoordinator {
     /// - Parameter suggestion: The top-ranked suggestion accepted by the user.
     ///   `isSuggestionAccept` is `true` here, which M3-D can use to distinguish
     ///   corrections (user picks a *non-top* album) from confirmations.
-    func accept(_ suggestion: AlbumSuggestion) async {
-        guard let asset = current else { return }
-        let result = await assignResolver.assignAndResolve(asset, toAlbumNamed: suggestion.albumTitle)
-        switch result {
-        case .added(let albumID):
-            sortedCount += 1
-            lastAssignError = nil
-            decisionLog.record(
-                asset: asset,
-                albumName: suggestion.albumTitle,
-                albumLocalIdentifier: albumID
-            )
-            recordCorrectionIfNeeded(asset: asset, albumName: suggestion.albumTitle)
-            advance()
-        case .alreadyMember:
-            // The asset is already in the target album — treat as success but
-            // do NOT record a phantom decision (S-1: assign idempotency).
-            sortedCount += 1
-            lastAssignError = nil
-            recordCorrectionIfNeeded(asset: asset, albumName: suggestion.albumTitle)
-            advance()
-        case .failed:
-            // Stay on the current photo so a failed assign can be retried
-            // instead of silently skipping the photo out of the session.
-            lastAssignError = assignResolver.lastError
-        }
+    /// - Returns: the outcome; show a success toast only for `.assigned`.
+    @discardableResult
+    func accept(_ suggestion: AlbumSuggestion) async -> AssignOutcome {
+        await performAssign(albumNamed: suggestion.albumTitle)
     }
 
     /// Assigns the current photo to an explicitly chosen album name (the
@@ -237,27 +239,10 @@ final class SortingCoordinator {
     ///   or picks from the full album list. Comparing `name` against
     ///   `currentSuggestions.first?.albumTitle` before `advance()` would let
     ///   M3-D distinguish a correction from a confirmation.
-    func assignTo(albumNamed name: String) async {
-        guard let asset = current else { return }
-        let result = await assignResolver.assignAndResolve(asset, toAlbumNamed: name)
-        switch result {
-        case .added(let albumID):
-            sortedCount += 1
-            lastAssignError = nil
-            decisionLog.record(asset: asset, albumName: name, albumLocalIdentifier: albumID)
-            recordCorrectionIfNeeded(asset: asset, albumName: name)
-            advance()
-        case .alreadyMember:
-            // No-op assign — do not record a phantom undo entry (S-1).
-            sortedCount += 1
-            lastAssignError = nil
-            recordCorrectionIfNeeded(asset: asset, albumName: name)
-            advance()
-        case .failed:
-            // Stay on the current photo so a failed assign can be retried
-            // instead of silently skipping the photo out of the session.
-            lastAssignError = assignResolver.lastError
-        }
+    /// - Returns: the outcome; show a success toast only for `.assigned`.
+    @discardableResult
+    func assignTo(albumNamed name: String) async -> AssignOutcome {
+        await performAssign(albumNamed: name)
     }
 
     /// Skips the current photo without assigning it to any album.
@@ -278,6 +263,11 @@ final class SortingCoordinator {
     /// - Returns: the number of photos successfully assigned.
     @discardableResult
     func batchAssign(_ assets: [PHAsset], toAlbumNamed name: String) async -> Int {
+        // Share the single-assign re-entrancy guard so a batch cannot interleave
+        // with an in-flight accept/assignTo on the same photo (and vice versa).
+        guard !isAssigning else { return 0 }
+        isAssigning = true
+        defer { isAssigning = false }
         var assignedIDs = Set<String>()
         for asset in assets {
             let result = await assignResolver.assignAndResolve(asset, toAlbumNamed: name)
@@ -298,6 +288,7 @@ final class SortingCoordinator {
                 // assets stay in the queue; the surfaced error gives the user
                 // a chance to retry them individually.
                 lastAssignError = assignResolver.lastError
+                assignFailureCount += 1
             }
         }
         guard !assignedIDs.isEmpty else { return 0 }
@@ -355,13 +346,62 @@ final class SortingCoordinator {
 
     // MARK: - Private
 
+    /// Shared body of `accept` / `assignTo`.
+    ///
+    /// The asset, its top suggestion and the re-entrancy flag are all captured
+    /// BEFORE the first `await`: the coordinator is `@MainActor` but suspends
+    /// across the PhotoKit write, so a second tap would otherwise re-read
+    /// `current`, assign the same photo again, advance twice (skipping a photo)
+    /// and record a second undo entry (A1-06).
+    private func performAssign(albumNamed name: String) async -> AssignOutcome {
+        guard !isAssigning, let asset = current else { return .ignored }
+        isAssigning = true
+        defer { isAssigning = false }
+        let assetID = asset.localIdentifier
+        let topSuggestion = currentSuggestions.first?.albumTitle
+
+        let result = await assignResolver.assignAndResolve(asset, toAlbumNamed: name)
+        switch result {
+        case .added(let albumID):
+            sortedCount += 1
+            lastAssignError = nil
+            decisionLog.record(asset: asset, albumName: name, albumLocalIdentifier: albumID)
+            recordCorrectionIfNeeded(assetID: assetID, albumName: name, topSuggestion: topSuggestion)
+            advanceIfStillCurrent(assetID)
+            return .assigned
+        case .alreadyMember:
+            // The asset is already in the target album — treat as success but
+            // do NOT record a phantom decision (S-1: assign idempotency).
+            sortedCount += 1
+            lastAssignError = nil
+            recordCorrectionIfNeeded(assetID: assetID, albumName: name, topSuggestion: topSuggestion)
+            advanceIfStillCurrent(assetID)
+            return .assigned
+        case .failed:
+            // Stay on the current photo so a failed assign can be retried
+            // instead of silently skipping the photo out of the session.
+            lastAssignError = assignResolver.lastError
+            assignFailureCount += 1
+            return .failed
+        }
+    }
+
+    /// Advances only if the cursor is still on the photo that was assigned. If
+    /// the user skipped (or the queue was rebuilt) while the write was in
+    /// flight, advancing again would skip an unrelated photo.
+    private func advanceIfStillCurrent(_ assetID: String) {
+        guard current?.localIdentifier == assetID else { return }
+        advance()
+    }
+
     /// Records a correction when the chosen album differs from the top suggestion
     /// (or there was no suggestion). Corrections feed back into future rankings
-    /// via `AlbumSuggester`.
-    private func recordCorrectionIfNeeded(asset: PHAsset, albumName: String) {
+    /// via `AlbumSuggester`. `topSuggestion` is captured before the assign
+    /// suspends, since `currentSuggestions` may change while it is in flight.
+    private func recordCorrectionIfNeeded(assetID: String, albumName: String, topSuggestion: String?) {
         guard let correctionStore else { return }
-        if albumName != currentSuggestions.first?.albumTitle {
-            correctionStore.record(assetID: asset.localIdentifier, albumName: albumName, modelID: modelID)
+        if albumName != topSuggestion {
+            correctionStore.record(assetID: assetID, albumName: albumName, modelID: modelID)
         }
     }
 

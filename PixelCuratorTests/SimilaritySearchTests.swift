@@ -19,12 +19,9 @@ final class SimilaritySearchTests: XCTestCase {
     private let modelID = CLIPVariant.bundledDefault.modelID
 
     /// Builds an in-memory SwiftData container for `PhotoEmbedding`.
-    private func makeStore() throws -> (ModelContainer, EmbeddingStore) {
-        let container = try ModelContainer(
-            for: PhotoEmbedding.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
-        let store = EmbeddingStore(context: container.mainContext)
+    private func makeStore() throws -> (TestModelStack, EmbeddingStore) {
+        let container = try makeInMemoryStack()
+        let store = EmbeddingStore(context: container.context)
         return (container, store)
     }
 
@@ -172,10 +169,7 @@ final class SimilaritySearchTests: XCTestCase {
     /// "Indexing may still be running" generic empty state.
     @MainActor
     func testSimilarAssets_returnsNotAvailable_whenQueryIsCloudOnly() async throws {
-        let container = try ModelContainer(
-            for: PhotoEmbedding.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
+        let container = try makeInMemoryStack()
         // No embeddings seeded for the query asset — forces the on-the-fly
         // path, which is where the iCloud-only short-circuit lives.
 
@@ -186,7 +180,7 @@ final class SimilaritySearchTests: XCTestCase {
 
         let search = SimilaritySearch(
             embedderForTesting: nil,
-            context: container.mainContext,
+            context: container.context,
             library: library,
             variant: .bundledDefault,
             assetResolver: { id in
@@ -207,16 +201,13 @@ final class SimilaritySearchTests: XCTestCase {
     /// remediation other than to step away).
     @MainActor
     func testSimilarAssets_returnsNotAvailable_whenAssetMissing() async throws {
-        let container = try ModelContainer(
-            for: PhotoEmbedding.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
+        let container = try makeInMemoryStack()
 
         let library = PhotoController()
 
         let search = SimilaritySearch(
             embedderForTesting: nil,
-            context: container.mainContext,
+            context: container.context,
             library: library,
             variant: .bundledDefault,
             assetResolver: { _ in nil }
@@ -234,11 +225,8 @@ final class SimilaritySearchTests: XCTestCase {
     /// can drop the "still indexing" hint when it is not true.
     @MainActor
     func testSimilarAssets_returnsEmpty_whenStoreHasOnlyTheQueryEmbedding() async throws {
-        let container = try ModelContainer(
-            for: PhotoEmbedding.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
-        let store = EmbeddingStore(context: container.mainContext)
+        let container = try makeInMemoryStack()
+        let store = EmbeddingStore(context: container.context)
         // Only the query asset is indexed.
         store.upsert(
             assetID: "only-me",
@@ -252,7 +240,7 @@ final class SimilaritySearchTests: XCTestCase {
 
         let search = SimilaritySearch(
             embedderForTesting: nil,
-            context: container.mainContext,
+            context: container.context,
             library: library,
             variant: .bundledDefault,
             assetResolver: { id in id == "only-me" ? stub : nil }

@@ -21,12 +21,9 @@ final class CorrectionStorePerformanceTests: XCTestCase {
 
     private let modelID = "mobileclip_s0"
 
-    private func makeSeededStore(count: Int) throws -> (ModelContainer, CorrectionStore) {
-        let container = try ModelContainer(
-            for: AlbumCorrection.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
-        let store = CorrectionStore(context: container.mainContext)
+    private func makeSeededStore(count: Int) throws -> (TestModelStack, CorrectionStore) {
+        let container = try makeInMemoryStack()
+        let store = CorrectionStore(context: container.context)
         for i in 0..<count {
             store.record(
                 assetID: "asset-\(i)",
@@ -34,7 +31,7 @@ final class CorrectionStorePerformanceTests: XCTestCase {
                 modelID: modelID
             )
         }
-        try? container.mainContext.save()
+        try? container.context.save()
         return (container, store)
     }
 
@@ -75,11 +72,8 @@ final class CorrectionStorePerformanceTests: XCTestCase {
     /// `record` does an upsert: lookup existing → delete → insert. The lookup
     /// is a full-table fetch, so a burst is dominated by that read cost.
     func testRecord_50Bursts_FreshStore() throws {
-        let container = try ModelContainer(
-            for: AlbumCorrection.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
-        let store = CorrectionStore(context: container.mainContext)
+        let container = try makeInMemoryStack()
+        let store = CorrectionStore(context: container.context)
 
         measure(metrics: [XCTClockMetric()]) {
             for i in 0..<50 {

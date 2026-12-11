@@ -134,7 +134,7 @@ final class AlbumSuggester {
     ///   - store: `SuggestionSourcing` data source. Production passes the live
     ///     `EmbeddingStore` (which conforms via an extension); tests inject a
     ///     pure-Swift mock that vends `EmbeddingSnapshot`s without touching
-    ///     SwiftData (see backlog N-7 / N-8 for why the seam exists).
+    ///     SwiftData.
     ///   - albumManager: Live `AlbumManager` with already-loaded albums.
     ///   - k: Neighborhood size (default 15).
     /// - Returns: Ranked `AlbumSuggestion` array, empty if the query has no

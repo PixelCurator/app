@@ -6,12 +6,10 @@ import Foundation
 /// unit tests without touching SwiftData.
 ///
 /// `PhotoEmbedding` is `@Model` — allocating one in a test forces SwiftData to
-/// stand up a `ModelContext`, and on iOS 26 simulator a `context.fetch` against
-/// an `isStoredInMemoryOnly: true` container reliably SIGTRAPs inside SwiftData
-/// (see `EmbeddingStore.embedding(_:_:)` and the `pixelcurator-backlog`
-/// entries N-7 / N-8). The suggestion / similarity pipelines only need the
-/// vector + asset/model identifiers, so the protocol surface vends snapshots
-/// rather than the live `@Model` instances.
+/// stand up a `ModelContext`. The suggestion / similarity pipelines only need
+/// the vector + asset/model identifiers, so the protocol surface vends
+/// snapshots rather than the live `@Model` instances, and tests can use a
+/// pure-Swift mock.
 struct EmbeddingSnapshot: Hashable {
 
     /// `PHAsset.localIdentifier` of the source photo.

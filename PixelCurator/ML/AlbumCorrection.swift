@@ -62,7 +62,7 @@ struct CorrectionStore {
 
     /// Returns the correction for `(assetID, modelID)`, or nil.
     func correction(assetID: String, modelID: String) -> AlbumCorrection? {
-        // NOTE: in-Swift filter avoids a SwiftData #Predicate trap on iOS 26; revisit when fixed.
+        // NOTE: in-Swift filter instead of #Predicate; originally attributed to an iOS 26 trap, possibly the #91 fixture bug — re-test in #100.
         let compositeKey = "\(assetID)|\(modelID)"
         let all = (try? context.fetch(FetchDescriptor<AlbumCorrection>())) ?? []
         return all.first { $0.key == compositeKey }
@@ -70,7 +70,7 @@ struct CorrectionStore {
 
     /// All corrections recorded for `modelID`.
     func corrections(modelID: String) -> [AlbumCorrection] {
-        // NOTE: in-Swift filter avoids a SwiftData #Predicate trap on iOS 26; revisit when fixed.
+        // NOTE: in-Swift filter instead of #Predicate; originally attributed to an iOS 26 trap, possibly the #91 fixture bug — re-test in #100.
         let all = (try? context.fetch(FetchDescriptor<AlbumCorrection>())) ?? []
         return all.filter { $0.modelID == modelID }
     }

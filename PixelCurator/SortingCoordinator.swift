@@ -26,9 +26,8 @@ final class SortingCoordinator {
 
     /// Data source for embedded photos and suggestion vectors. Production wires
     /// the live `EmbeddingStore` (which conforms via `SuggestionSourcing.swift`);
-    /// tests inject a pure-Swift mock so the assign-path tests no longer touch
-    /// SwiftData (backlog N-8 closes the prior `_suppressSuggestionsForTesting`
-    /// workaround that masked the iOS 26 SIGTRAP in `EmbeddingStore` fetches).
+    /// tests inject a pure-Swift mock so the assign-path tests do not touch
+    /// SwiftData.
     private var source: any SuggestionSourcing
     private var suggester: AlbumSuggester
     let albumManager: AlbumManager

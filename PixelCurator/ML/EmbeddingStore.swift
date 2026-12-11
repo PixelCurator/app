@@ -23,14 +23,19 @@ struct EmbeddingStore {
     /// SwiftData's `@Attribute(.unique)` on `key` prevents duplicates, but to
     /// produce a clean upsert semantics we delete the existing row first so
     /// that all mutable fields (vector, dimension, dates) are refreshed.
+    ///
+    /// - Parameter knownAbsent: pass `true` only when the caller has already
+    ///   established that no row exists for this key (the indexer does, from
+    ///   its skip-set). That avoids one full-table fetch per asset.
     func upsert(
         assetID: String,
         modelID: String,
         vector: [Float],
-        assetModificationDate: Date?
+        assetModificationDate: Date?,
+        knownAbsent: Bool = false
     ) {
         // Remove any existing row for this composite key.
-        if let existing = embedding(assetID: assetID, modelID: modelID) {
+        if !knownAbsent, let existing = embedding(assetID: assetID, modelID: modelID) {
             context.delete(existing)
         }
 
@@ -137,7 +142,25 @@ struct EmbeddingStore {
         // Best-effort fetch of the prior row so we replace it rather than
         // dupe-trap on the `@Attribute(.unique)` key. Silent no-op if the
         // schema isn't present.
-        if let existing = unindexableRecords(modelID: modelID)[assetID] {
+        markUnindexable(
+            assetID: assetID,
+            modelID: modelID,
+            modificationDate: modificationDate,
+            reason: reason,
+            replacing: unindexableRecords(modelID: modelID)[assetID]
+        )
+    }
+
+    /// Same as above for callers that already hold the prior record (from
+    /// `unindexableRecords(modelID:)`), so no table is fetched per asset.
+    func markUnindexable(
+        assetID: String,
+        modelID: String,
+        modificationDate: Date?,
+        reason: String = "nilCGImage",
+        replacing existing: UnindexableAsset?
+    ) {
+        if let existing {
             context.delete(existing)
         }
         let row = UnindexableAsset(
@@ -155,5 +178,10 @@ struct EmbeddingStore {
         if let existing = unindexableRecords(modelID: modelID)[assetID] {
             context.delete(existing)
         }
+    }
+
+    /// Deletes a record the caller already holds.
+    func clearUnindexable(_ record: UnindexableAsset) {
+        context.delete(record)
     }
 }

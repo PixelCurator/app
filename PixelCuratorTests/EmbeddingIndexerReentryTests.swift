@@ -11,13 +11,8 @@ import CoreGraphics
 /// behaviour: recurse with `assets` after the in-flight task finishes so
 /// the skip-set logic picks up exactly the delta.
 ///
-/// Why this lives in its own file: the legacy `EmbeddingIndexerCancelTests`
-/// stub documents an iOS 26 simulator interaction (backlog N-7) plus a
-/// Core ML / Espresso warning that blocked the original cancel/wait suite.
-/// These re-entry tests use the same `ImageEmbedding` and `CGImageProviding`
-/// seams but stay on the iOS 17.4 simulator where the suite runs green,
-/// and they inject the `alreadyIndexedAssetIDs` closure so the SwiftData
-/// fetch path is never exercised against an in-memory store.
+/// The tests use the `ImageEmbedding` and `CGImageProviding` seams with a
+/// retained in-memory `TestModelStack`.
 @MainActor
 final class EmbeddingIndexerReentryTests: XCTestCase {
 
@@ -90,11 +85,9 @@ final class EmbeddingIndexerReentryTests: XCTestCase {
 
     /// Builds an in-memory container + indexer wired to a deterministic
     /// fake embedder and a CGImage provider that returns a tiny synthetic
-    /// image for every asset. The `alreadyIndexedAssetIDs` closure reads
-    /// through `EmbeddingStore` so the skip-set logic is exercised
-    /// end-to-end. `embeddedAssetIDs` does a SwiftData fetch — the iOS
-    /// 17.4 simulator (this suite's target) doesn't trigger the N-7
-    /// SIGTRAP that affects iOS 26 simulators.
+    /// image for every asset. The default `alreadyIndexedAssetIDs` reads
+    /// through `EmbeddingStore`, so the skip-set logic is exercised
+    /// end-to-end.
     fileprivate func makeIndexer() throws -> (TestModelStack, EmbeddingIndexer, FakeEmbedder) {
         let container = try makeInMemoryStack()
         let embedder = FakeEmbedder()

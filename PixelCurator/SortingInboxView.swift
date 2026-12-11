@@ -268,7 +268,7 @@ struct SortingInboxView: View {
                     let assets = coordinator.queue.filter { selectedIDs.contains($0.localIdentifier) }
                     let chosenTitle = album.title
                     Task {
-                        let n = await coordinator.batchAssign(assets, toAlbumNamed: chosenTitle)
+                        let n = await coordinator.batchAssign(assets, toAlbumNamed: chosenTitle, albumID: album.id)
                         selectedIDs.removeAll()
                         isSelecting = false
                         // n == 0 means every write failed (or the call was
@@ -364,7 +364,7 @@ struct SortingInboxView: View {
                     Task {
                         // Toast success only when the write succeeded; failures
                         // are surfaced by the `assignFailureCount` observer.
-                        let outcome = await coordinator.assignTo(albumNamed: album.title)
+                        let outcome = await coordinator.assignTo(albumNamed: album.title, albumID: album.id)
                         if outcome == .assigned {
                             await showToast(.localized("Added to \(album.title)"))
                         }

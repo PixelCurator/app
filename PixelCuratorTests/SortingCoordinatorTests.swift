@@ -287,6 +287,8 @@ final class MockAssignResolver: AssignResolving {
     struct Call: Equatable {
         let assetID: String
         let albumName: String
+        /// Set when the call addressed the album by identifier.
+        var albumID: String? = nil
     }
 
     /// FIFO queue of pre-programmed results. The first item is consumed by the
@@ -303,6 +305,15 @@ final class MockAssignResolver: AssignResolving {
 
     func assignAndResolve(_ asset: PHAsset, toAlbumNamed name: String) async -> AlbumManager.AssignResult {
         calls.append(Call(assetID: asset.localIdentifier, albumName: name))
+        return nextResult()
+    }
+
+    func assignAndResolve(_ asset: PHAsset, toAlbumWithID albumLocalIdentifier: String) async -> AlbumManager.AssignResult {
+        calls.append(Call(assetID: asset.localIdentifier, albumName: "", albumID: albumLocalIdentifier))
+        return nextResult()
+    }
+
+    private func nextResult() -> AlbumManager.AssignResult {
         let result = results.isEmpty ? defaultResult : results.removeFirst()
         switch result {
         case .added, .alreadyMember:
@@ -723,6 +734,33 @@ final class SortingCoordinatorAssignPathTests: XCTestCase {
         XCTAssertFalse(coordinator.isAssigning)
     }
 
+    // MARK: - Routing by album identifier (#102)
+
+    func testPickingAnExistingAlbum_routesByIdentifier() async throws {
+        let resolver = MockAssignResolver()
+        resolver.results = [.added(albumID: "album-2")]
+        let (coordinator, _) = makeCoordinator(
+            resolver: resolver,
+            seedAssets: [StubPHAsset(localIdentifier: "asset-1")]
+        )
+
+        await coordinator.assignTo(albumNamed: "Family", albumID: "album-2")
+
+        XCTAssertEqual(resolver.calls, [.init(assetID: "asset-1", albumName: "", albumID: "album-2")])
+        XCTAssertEqual(coordinator.decisionLog.undoStack.last?.albumName, "Family")
+    }
+
+    func testBatchAssignToExistingAlbum_routesEveryAssetByIdentifier() async throws {
+        let resolver = MockAssignResolver()
+        let assets = (1...2).map { StubPHAsset(localIdentifier: "asset-\($0)") }
+        let (coordinator, _) = makeCoordinator(resolver: resolver, seedAssets: assets)
+
+        let assigned = await coordinator.batchAssign(assets, toAlbumNamed: "Trip", albumID: "album-2")
+
+        XCTAssertEqual(assigned, 2)
+        XCTAssertEqual(resolver.calls.map(\.albumID), ["album-2", "album-2"])
+    }
+
     // MARK: - 10. Re-entrancy (A1-06)
 
     /// Waits (cooperatively, on the main actor) until the resolver has a
@@ -846,7 +884,15 @@ final class SuspendingAssignResolver: AssignResolving {
     }
 
     func assignAndResolve(_ asset: PHAsset, toAlbumNamed name: String) async -> AlbumManager.AssignResult {
-        calls.append(.init(assetID: asset.localIdentifier, albumName: name))
+        await record(.init(assetID: asset.localIdentifier, albumName: name))
+    }
+
+    func assignAndResolve(_ asset: PHAsset, toAlbumWithID albumLocalIdentifier: String) async -> AlbumManager.AssignResult {
+        await record(.init(assetID: asset.localIdentifier, albumName: "", albumID: albumLocalIdentifier))
+    }
+
+    private func record(_ call: MockAssignResolver.Call) async -> AlbumManager.AssignResult {
+        calls.append(call)
         if !isOpen {
             await withCheckedContinuation { pending.append($0) }
         }

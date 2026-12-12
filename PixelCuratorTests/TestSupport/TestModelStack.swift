@@ -31,12 +31,13 @@ final class TestModelStack {
         return TestModelStack(container: container, storeURL: nil)
     }
 
-    /// On-disk store at `url`. Does not delete anything; use
+    /// On-disk store at `url`, built by the production factory (versioned
+    /// schema + migration plan). Does not delete anything; use
     /// `XCTestCase.makeOnDiskStack()` for a unique, auto-cleaned location.
     static func onDisk(at url: URL) throws -> TestModelStack {
-        let container = try ModelContainer(
-            for: AppSchema.schema,
-            configurations: ModelConfiguration(url: url)
+        let container = try AppStore.makeContainer(
+            configuration: ModelConfiguration(url: url),
+            usesMigrationPlan: true
         )
         return TestModelStack(container: container, storeURL: url)
     }

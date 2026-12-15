@@ -229,7 +229,7 @@ final class SortingCoordinator {
     /// - Returns: the outcome; show a success toast only for `.assigned`.
     @discardableResult
     func accept(_ suggestion: AlbumSuggestion) async -> AssignOutcome {
-        await performAssign(albumNamed: suggestion.albumTitle)
+        await performAssign(albumNamed: suggestion.albumTitle, albumID: nil)
     }
 
     /// Assigns the current photo to an explicitly chosen album name (the
@@ -239,10 +239,13 @@ final class SortingCoordinator {
     ///   or picks from the full album list. Comparing `name` against
     ///   `currentSuggestions.first?.albumTitle` before `advance()` would let
     ///   M3-D distinguish a correction from a confirmation.
+    /// - Parameter albumID: pass it whenever the album already exists, so that
+    ///   two albums with the same title cannot be confused. `nil` finds the
+    ///   album by title and creates it if missing.
     /// - Returns: the outcome; show a success toast only for `.assigned`.
     @discardableResult
-    func assignTo(albumNamed name: String) async -> AssignOutcome {
-        await performAssign(albumNamed: name)
+    func assignTo(albumNamed name: String, albumID: String? = nil) async -> AssignOutcome {
+        await performAssign(albumNamed: name, albumID: albumID)
     }
 
     /// Skips the current photo without assigning it to any album.
@@ -262,7 +265,7 @@ final class SortingCoordinator {
     ///
     /// - Returns: the number of photos successfully assigned.
     @discardableResult
-    func batchAssign(_ assets: [PHAsset], toAlbumNamed name: String) async -> Int {
+    func batchAssign(_ assets: [PHAsset], toAlbumNamed name: String, albumID targetID: String? = nil) async -> Int {
         // Share the single-assign re-entrancy guard so a batch cannot interleave
         // with an in-flight accept/assignTo on the same photo (and vice versa).
         guard !isAssigning else { return 0 }
@@ -270,7 +273,7 @@ final class SortingCoordinator {
         defer { isAssigning = false }
         var assignedIDs = Set<String>()
         for asset in assets {
-            let result = await assignResolver.assignAndResolve(asset, toAlbumNamed: name)
+            let result = await resolveAssign(asset, albumName: name, albumID: targetID)
             switch result {
             case .added(let albumID):
                 assignedIDs.insert(asset.localIdentifier)
@@ -353,14 +356,14 @@ final class SortingCoordinator {
     /// across the PhotoKit write, so a second tap would otherwise re-read
     /// `current`, assign the same photo again, advance twice (skipping a photo)
     /// and record a second undo entry (A1-06).
-    private func performAssign(albumNamed name: String) async -> AssignOutcome {
+    private func performAssign(albumNamed name: String, albumID targetID: String?) async -> AssignOutcome {
         guard !isAssigning, let asset = current else { return .ignored }
         isAssigning = true
         defer { isAssigning = false }
         let assetID = asset.localIdentifier
         let topSuggestion = currentSuggestions.first?.albumTitle
 
-        let result = await assignResolver.assignAndResolve(asset, toAlbumNamed: name)
+        let result = await resolveAssign(asset, albumName: name, albumID: targetID)
         switch result {
         case .added(let albumID):
             sortedCount += 1
@@ -384,6 +387,13 @@ final class SortingCoordinator {
             assignFailureCount += 1
             return .failed
         }
+    }
+
+    private func resolveAssign(_ asset: PHAsset, albumName: String, albumID: String?) async -> AlbumManager.AssignResult {
+        if let albumID {
+            return await assignResolver.assignAndResolve(asset, toAlbumWithID: albumID)
+        }
+        return await assignResolver.assignAndResolve(asset, toAlbumNamed: albumName)
     }
 
     /// Advances only if the cursor is still on the photo that was assigned. If

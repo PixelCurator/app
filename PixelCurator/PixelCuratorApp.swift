@@ -75,14 +75,17 @@ struct PixelCuratorApp: App {
     /// coordinators, and fetching rows written through one coordinator from
     /// another traps inside SwiftData on the main thread (EXC_BREAKPOINT). It
     /// also collapses four store openings at launch into one.
-    private let modelContainer: ModelContainer
+    ///
+    /// `nil` only while the store could not be opened at all (`AppStore.open`
+    /// already quarantines an unusable store and starts fresh). In that state
+    /// no service exists; `bootIndexer` retries the open and reports through
+    /// `bootError`. It is assigned at most once, so there is never a second
+    /// container.
+    @State private var modelContainer: ModelContainer?
 
     init() {
-        do {
-            modelContainer = try ModelContainer(for: AppSchema.schema)
-        } catch {
-            fatalError("PixelCurator: failed to create the shared ModelContainer: \(error)")
-        }
+        // `AppStore.open` logs the failure; `bootIndexer` surfaces it.
+        _modelContainer = State(initialValue: try? AppStore.open().container)
     }
 
     var body: some Scene {
@@ -170,11 +173,11 @@ struct PixelCuratorApp: App {
                     }
                 }
                 #endif
+                .modifier(SharedModelContainer(container: modelContainer))
         }
         #if os(macOS)
         .defaultSize(width: 900, height: 700)
         #endif
-        .modelContainer(modelContainer)
 
         #if os(macOS)
         // Native macOS Settings scene — accessible via Cmd-, by default. The
@@ -183,7 +186,7 @@ struct PixelCuratorApp: App {
         // the toggle here propagates to the grid filter on the next render.
         //
         // The Settings scene is separate from the WindowGroup so it does NOT
-        // inherit `.modelContainer(modelContainer)` or the injected environments
+        // inherit the shared model container or the injected environments
         // automatically. We re-inject the subset that `AppSettingsView` needs so
         // the Index Reset button is functional from the macOS Settings pane.
         Settings {
@@ -201,7 +204,7 @@ struct PixelCuratorApp: App {
                     // and AppSettingsView's Delete Index button gate relies on
                     // reading this value.
                     .environment(\.isSwitchingVariant, isSwitchingVariant)
-                    .modelContainer(modelContainer)
+                    .modifier(SharedModelContainer(container: modelContainer))
             }
         }
         #endif
@@ -298,6 +301,9 @@ struct PixelCuratorApp: App {
         installLibraryChangeCascade()
 
         do {
+            // First, so a storage failure surfaces before the model compiles.
+            let modelContainer = try sharedModelContainer()
+
             let modelURL = try await ModelStore.compiledModelURL(for: variant)
             let embedder = try await Embedder(modelURL: modelURL)
 
@@ -355,6 +361,17 @@ struct PixelCuratorApp: App {
             print("PixelCuratorApp: failed to boot indexer for \(variant.displayName): \(error)")
             self.bootError = BootError(variant: variant, underlying: error)
         }
+    }
+
+    /// The shared container. If launch could not open the store this retries
+    /// once per call and keeps the result; it never replaces an existing
+    /// container.
+    @MainActor
+    private func sharedModelContainer() throws -> ModelContainer {
+        if let modelContainer { return modelContainer }
+        let container = try AppStore.open().container
+        modelContainer = container
+        return container
     }
 
     // MARK: - Variant switch
@@ -494,6 +511,8 @@ struct PixelCuratorApp: App {
     /// Settings → Delete Index (see F-19).
     @MainActor
     private func runCascadePrune() async {
+        // No store, nothing to prune.
+        guard let modelContainer else { return }
         let context = modelContainer.mainContext
         let embeddings = EmbeddingStore(context: context)
         let corrections = CorrectionStore(context: context)
@@ -551,6 +570,24 @@ struct BootError: Identifiable {
     let id = UUID()
     let variant: CLIPVariant
     let underlying: Error
+}
+
+/// Puts the shared container into the environment once it exists.
+///
+/// The container is normally there from launch. Only after a failed launch
+/// open does it appear later, which rebuilds the wrapped view once. The root
+/// `.task` then fires again and returns early while the retrying
+/// `bootIndexer` is still running (`isSwitchingVariant`).
+private struct SharedModelContainer: ViewModifier {
+    let container: ModelContainer?
+
+    func body(content: Content) -> some View {
+        if let container {
+            content.modelContainer(container)
+        } else {
+            content
+        }
+    }
 }
 
 /// F-02. Identity wrapper for the cascade-replay `.task(id:)` modifier.

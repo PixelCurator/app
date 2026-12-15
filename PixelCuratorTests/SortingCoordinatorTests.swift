@@ -127,9 +127,8 @@ final class SortingCoordinatorTests: XCTestCase {
     /// and the modelID is observable on the same instance.
     @MainActor
     func testUpdateVariant_swapsModelIDAndPreservesDecisionLog() throws {
-        // No ModelContainer here: the protocol seam (N-8) lets us drive the
-        // coordinator with a pure-Swift `MockSuggestionSourcing`, so the test
-        // is unaffected by the iOS 26 SwiftData fetch SIGTRAP (backlog N-7).
+        // No ModelContainer here: the `SuggestionSourcing` seam lets us drive
+        // the coordinator with a pure-Swift `MockSuggestionSourcing`.
         let albums = AlbumManager()
         let library = PhotoController()
         let log = DecisionLog(operations: albums)
@@ -326,8 +325,7 @@ final class MockAssignResolver: AssignResolving {
 // shielding) with a real DI seam — `SuggestionSourcing` is injected as a
 // pure-Swift `MockSuggestionSourcing`, queue building drives through the
 // production `buildQueue()` path with seeded `photoController.assets` and
-// `mockSource.embeddedIDs`. No SwiftData on the test path; iOS 26 SIGTRAP
-// (backlog N-7) is bypassed structurally.
+// `mockSource.embeddedIDs`. No SwiftData on the test path.
 
 @MainActor
 final class SortingCoordinatorAssignPathTests: XCTestCase {
@@ -859,9 +857,7 @@ final class SuspendingAssignResolver: AssignResolving {
 // Pure-Swift data source for the assign-path tests. Replaces the
 // `EmbeddingStore`/`ModelContext` pair the prior `_suppressSuggestionsForTesting`
 // hook was working around. By construction this never allocates a SwiftData
-// `@Model` instance, so the iOS 26 simulator SIGTRAP that hits
-// `EmbeddingStore.allEmbeddings(modelID:)` on the in-memory container path
-// (backlog N-7) is structurally bypassed.
+// `@Model` instance.
 //
 // Tests usually leave both maps empty: the coordinator builds an empty queue
 // when no IDs are embedded, but the assign-path tests seed `embeddedIDs` so

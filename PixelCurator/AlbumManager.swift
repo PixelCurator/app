@@ -26,6 +26,9 @@ protocol AssignResolving: AnyObject {
     /// a no-op because the asset was already a member.
     func assignAndResolve(_ asset: PHAsset, toAlbumNamed name: String) async -> AlbumManager.AssignResult
 
+    /// Same for a known album, addressed by `localIdentifier`. Never creates one.
+    func assignAndResolve(_ asset: PHAsset, toAlbumWithID albumLocalIdentifier: String) async -> AlbumManager.AssignResult
+
     /// Error from the most recent assign operation, or `nil` on success.
     var lastError: String? { get }
 }

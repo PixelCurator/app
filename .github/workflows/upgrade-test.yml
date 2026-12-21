@@ -1,0 +1,166 @@
+# Upgrade regression check: a store written by an older release must survive
+# the new build.
+#
+# The unit tests open throwaway stores the NEW code wrote itself, so they cannot
+# tell whether a schema/store change breaks the file a real user already has on
+# disk. This job does what a user's update does:
+#
+#   1. build tag v0.1.2 (the last shipped release) for an iOS simulator, with a
+#      small launch-argument seeding hook patched into the THROWAWAY checkout
+#      (ci_scripts/upgrade_test_seed.swift). The hook uses v0.1.2's own model
+#      classes and the container v0.1.2's own `init()` built;
+#   2. install it, launch it with `-UpgradeSeed` so it writes rows, terminate;
+#   3. install the build under test OVER it (same bundle id, no uninstall) and
+#      launch it;
+#   4. read the store from a copy with sqlite3 and require identical rows, no
+#      `*.quarantined-*` file, and proof that the new build held the store open.
+#      ci_scripts/upgrade_test.sh holds the details.
+#
+# What "decision" means here: `DecisionLog` is in-memory only (a private
+# `UndoRedoStack`, no persistence), so a user's decision survives an upgrade
+# only as the rows derived from it. The seed therefore writes AlbumCorrection
+# rows (the persisted trace of an album assignment), plus a PhotoEmbedding and
+# an UnindexableAsset row so all three entities of the schema are covered.
+#
+# Not a required check, and it cannot become one while it is path-filtered
+# (a skipped required check blocks the PR). Branch protection is untouched.
+#
+# Paths: the schema/store files, the store's wiring in the app entry point, the
+# entitlements (an app group would move the default store), and this check.
+# A NEW @Model file is not matched by name: add it here when you add one.
+#
+# Runner / toolchain follow pr-ci.yml (macos-26, Xcode 26.5, iOS 26.5, iPhone
+# 17 Pro).
+name: Upgrade test
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'PixelCurator/AppSchema.swift'
+      - 'PixelCurator/AppStore.swift'
+      - 'PixelCurator/PixelCuratorApp.swift'
+      - 'PixelCurator/PixelCurator.entitlements'
+      - 'PixelCurator/ML/PhotoEmbedding.swift'
+      - 'PixelCurator/ML/AlbumCorrection.swift'
+      - 'PixelCurator/ML/UnindexableAsset.swift'
+      - 'ci_scripts/install_xcodegen.sh'
+      - 'ci_scripts/upgrade_test.sh'
+      - 'ci_scripts/upgrade_test_seed.swift'
+      - '.github/workflows/upgrade-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-test-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  upgrade:
+    name: store survives upgrade from v0.1.2 (iOS 26.5 Simulator)
+    runs-on: macos-26
+    # Two xcodebuild builds plus a simulator boot. A unit-test leg (one build +
+    # one test run) measured ~23 min on macos-15 (see pr-ci.yml); 60 min keeps a
+    # hang from holding the runner.
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      BASELINE_TAG: v0.1.2
+      DEVICE_TYPE: com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro
+      RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-5
+    steps:
+      - name: Checkout build under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Tags are never rewritten (semver-forward doctrine), so the tag name is
+      # a stable baseline.
+      - name: Checkout baseline (${{ env.BASELINE_TAG }})
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.BASELINE_TAG }}
+          path: baseline
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_26.5.app
+
+      # Pinned release + SHA-256 check (fails closed); shared with the other
+      # workflows. The baseline tag predates this script, so both projects use
+      # the copy from the build under test.
+      - name: Install xcodegen
+        run: |
+          set -o pipefail
+          sh ci_scripts/install_xcodegen.sh "$RUNNER_TEMP/xcodegen-install"
+          echo "$RUNNER_TEMP/xcodegen-install/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Create simulator
+        run: |
+          udid="$(xcrun simctl create pc-upgrade "$DEVICE_TYPE" "$RUNTIME")"
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl list devices booted
+
+      # Patch the THROWAWAY baseline checkout only: add the seeding file and one
+      # call right after v0.1.2's own container is built. Fails closed if the
+      # anchor line is not found exactly once.
+      - name: Patch baseline with the seeding hook
+        run: |
+          set -eu
+          file=baseline/PixelCurator/PixelCuratorApp.swift
+          anchor='modelContainer = try ModelContainer(for: PhotoEmbedding.self, AlbumCorrection.self, UnindexableAsset.self)'
+          test "$(grep -cF "$anchor" "$file")" = 1
+          awk -v a="$anchor" '
+            { print }
+            index($0, a) { print "            UpgradeSeed.runIfRequested(modelContainer)" }
+          ' "$file" > "$file.patched"
+          mv "$file.patched" "$file"
+          test "$(grep -c 'UpgradeSeed.runIfRequested' "$file")" = 1
+          cp ci_scripts/upgrade_test_seed.swift baseline/PixelCurator/UpgradeSeed.swift
+          git -C baseline diff --stat
+
+      - name: Build baseline
+        run: |
+          set -o pipefail
+          cd baseline
+          xcodegen generate
+          xcodebuild build \
+            -project PixelCurator.xcodeproj \
+            -scheme PixelCurator \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/dd-baseline" \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build under test
+        run: |
+          set -o pipefail
+          xcodegen generate
+          xcodebuild build \
+            -project PixelCurator.xcodeproj \
+            -scheme PixelCurator \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/dd-new" \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Seed on baseline, upgrade in place, assert
+        run: |
+          bash ci_scripts/upgrade_test.sh \
+            "$UDID" \
+            "$RUNNER_TEMP/dd-baseline/Build/Products/Debug-iphonesimulator/PixelCurator.app" \
+            "$RUNNER_TEMP/dd-new/Build/Products/Debug-iphonesimulator/PixelCurator.app" \
+            "$RUNNER_TEMP/upgrade-evidence"
+
+      # Evidence is synthetic seed data only (row dumps and the AppStore log).
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upgrade-evidence
+          path: ${{ runner.temp }}/upgrade-evidence
+          if-no-files-found: warn
+          retention-days: 7

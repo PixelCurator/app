@@ -164,6 +164,56 @@ final class ToastLocalizationTests: XCTestCase {
         XCTAssertEqual(resolved, "Erneut versuchen")
     }
 
+    // MARK: - #114: Undo / redo / purchase error strings
+
+    func testErrorTemplatesHaveDe() {
+        let de = Locale(identifier: "de")
+        let keys = [
+            "Undo not possible — the album may have been deleted.",
+            "Redo not possible — the album may have been deleted.",
+            "Couldn't remove from %@.",
+            "Couldn't restore to %@.",
+            "Couldn't re-add to %@.",
+            "Product for %@ not found. App Store Connect setup required."
+        ]
+        for key in keys {
+            XCTAssertNotEqual(resolve(key, locale: de), key, "Missing DE entry for '\(key)'")
+        }
+    }
+
+    func testTwoAlbumErrorTemplatesKeepArgumentOrderInGerman() {
+        let de = Locale(identifier: "de")
+        XCTAssertEqual(
+            resolve("Restored to %@ but still in %@ — please review in Photos.app.",
+                    locale: de, arguments: "Strand", "Reisen"),
+            "In Strand wiederhergestellt, aber noch in Reisen – bitte in Fotos prüfen."
+        )
+        XCTAssertEqual(
+            resolve("Re-added to %@ but still in %@ — please review in Photos.app.",
+                    locale: de, arguments: "Strand", "Reisen"),
+            "Erneut zu Strand hinzugefügt, aber noch in Reisen – bitte in Fotos prüfen."
+        )
+    }
+
+    // MARK: - #104 / #114: View strings
+
+    func testViewStringsHaveDe() {
+        let de = Locale(identifier: "de")
+        let keys = [
+            "PixelCurator can only see the photos you selected. Albums aren't available with limited access — allow full access in Settings to sort into albums.",
+            "Manage selection",
+            "Cached models live in Application Support. If a cached model is missing, the next switch downloads it again.",
+            "Loading photos…",
+            "Wait for the quality switch to finish before resetting the index.",
+            ", currently selected",
+            ", available",
+            ", locked"
+        ]
+        for key in keys {
+            XCTAssertNotEqual(resolve(key, locale: de), key, "Missing DE entry for '\(key)'")
+        }
+    }
+
     // MARK: - Catalog presence smoke test
 
     /// Sanity-check: the catalog is reachable from the test host (i.e.

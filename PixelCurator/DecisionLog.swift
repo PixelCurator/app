@@ -414,7 +414,7 @@ final class DecisionLog {
         } else {
             if lastFailedUndoID == decision.id {
                 lastFailedUndoID = nil
-                lastUndoError = "Undo not possible — the album may have been deleted."
+                lastUndoError = String(localized: "Undo not possible — the album may have been deleted.")
             } else {
                 stack.pushUndo(decision)
                 lastFailedUndoID = decision.id
@@ -438,7 +438,7 @@ final class DecisionLog {
             } else {
                 ok = await operations.remove(d.asset, fromAlbumNamed: d.albumName)
             }
-            return (ok, ok ? d.albumName : nil, "Couldn't remove from \(d.albumName).")
+            return (ok, ok ? d.albumName : nil, String(localized: "Couldn't remove from \(d.albumName)."))
 
         case .move(let d):
             // F-15: undo of a move = re-add to source, then remove from
@@ -454,11 +454,11 @@ final class DecisionLog {
             // message so the user can fix it in Photos.app.
             let restoredToSource = await operations.assign(d.asset, toAlbumWithID: d.sourceAlbumID)
             guard restoredToSource else {
-                return (false, nil, "Couldn't restore to \(d.sourceAlbumName).")
+                return (false, nil, String(localized: "Couldn't restore to \(d.sourceAlbumName)."))
             }
             let removedFromTarget = await operations.remove(d.asset, fromAlbumWithID: d.targetAlbumID)
             guard removedFromTarget else {
-                return (false, nil, "Restored to \(d.sourceAlbumName) but still in \(d.targetAlbumName) — please review in Photos.app.")
+                return (false, nil, String(localized: "Restored to \(d.sourceAlbumName) but still in \(d.targetAlbumName) — please review in Photos.app."))
             }
             return (true, d.sourceAlbumName, nil)
         }
@@ -484,7 +484,7 @@ final class DecisionLog {
         } else {
             if lastFailedRedoID == decision.id {
                 lastFailedRedoID = nil
-                lastRedoError = "Redo not possible — the album may have been deleted."
+                lastRedoError = String(localized: "Redo not possible — the album may have been deleted.")
             } else {
                 stack.pushRedo(decision)
                 lastFailedRedoID = decision.id
@@ -503,7 +503,7 @@ final class DecisionLog {
             } else {
                 ok = await operations.assign(d.asset, toAlbumNamed: d.albumName)
             }
-            return (ok, ok ? d.albumName : nil, "Couldn't re-add to \(d.albumName).")
+            return (ok, ok ? d.albumName : nil, String(localized: "Couldn't re-add to \(d.albumName)."))
 
         case .move(let d):
             // F-15: redo of a move = the original move sequence
@@ -511,11 +511,11 @@ final class DecisionLog {
             // discipline as the original move and the inverse undo.
             let addedToTarget = await operations.assign(d.asset, toAlbumWithID: d.targetAlbumID)
             guard addedToTarget else {
-                return (false, nil, "Couldn't re-add to \(d.targetAlbumName).")
+                return (false, nil, String(localized: "Couldn't re-add to \(d.targetAlbumName)."))
             }
             let removedFromSource = await operations.remove(d.asset, fromAlbumWithID: d.sourceAlbumID)
             guard removedFromSource else {
-                return (false, nil, "Re-added to \(d.targetAlbumName) but still in \(d.sourceAlbumName) — please review in Photos.app.")
+                return (false, nil, String(localized: "Re-added to \(d.targetAlbumName) but still in \(d.sourceAlbumName) — please review in Photos.app."))
             }
             return (true, d.targetAlbumName, nil)
         }

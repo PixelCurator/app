@@ -138,7 +138,7 @@ struct HelpView: View {
                 Text("S0 ships inside the app.")
                 Text("Pro variants download from HuggingFace (apple/coreml-mobileclip).")
                 Text("Downloads are content-addressable and verified by SHA-256 checksum — a corrupted download won't be installed.")
-                Text("Cached models live in Application Support. Deleting them from Settings is safe; the next switch re-downloads.")
+                Text("Cached models live in Application Support. If a cached model is missing, the next switch downloads it again.")
             }
             .font(.body)
 

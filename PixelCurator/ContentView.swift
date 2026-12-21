@@ -17,14 +17,14 @@ struct ContentView: View {
                             await library.requestAccess()
                         } else if library.authState == .authorized || library.authState == .limited {
                             library.loadAssets()
-                            albums.loadAlbums()
+                            await albums.loadAlbums()
                         }
                     }
 
             case .authorized, .limited:
                 RootTabView()
                     .transition(.opacity)
-                    .task { albums.loadAlbums() }
+                    .task { await albums.loadAlbums() }
 
             case .denied, .restricted:
                 AccessDeniedView()

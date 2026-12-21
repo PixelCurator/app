@@ -23,10 +23,10 @@ final class AlbumManagerPerformanceTests: XCTestCase {
     func testLoadAlbumsFastPath() throws {
         let manager = AlbumManager()
         // Warm any PhotoKit caches so the first measure block isn't an outlier.
-        manager.loadAlbums()
+        loadAlbumsAndWait(manager)
 
         measure(metrics: [XCTClockMetric()]) {
-            manager.loadAlbums()
+            loadAlbumsAndWait(manager)
         }
     }
 
@@ -36,12 +36,23 @@ final class AlbumManagerPerformanceTests: XCTestCase {
     /// rapid edits stack into a noticeable freeze.
     func testLoadAlbumsRepeatedCalls() throws {
         let manager = AlbumManager()
-        manager.loadAlbums()  // warm
+        loadAlbumsAndWait(manager)  // warm
 
         measure(metrics: [XCTClockMetric()]) {
             for _ in 0..<10 {
-                manager.loadAlbums()
+                loadAlbumsAndWait(manager)
             }
         }
+    }
+
+    /// `loadAlbums()` is async and `measure` takes a synchronous block, so run
+    /// the load in a task and spin the run loop until it has published.
+    private func loadAlbumsAndWait(_ manager: AlbumManager) {
+        let loaded = expectation(description: "loadAlbums finished")
+        Task {
+            await manager.loadAlbums()
+            loaded.fulfill()
+        }
+        wait(for: [loaded], timeout: 30)
     }
 }

@@ -49,7 +49,7 @@ struct AlbumsListView: View {
                     .listStyle(.inset(alternatesRowBackgrounds: true))
                     #endif
                     .refreshable {
-                        albumManager.loadAlbums()
+                        await albumManager.loadAlbums()
                     }
                 }
             }
@@ -61,7 +61,7 @@ struct AlbumsListView: View {
                 AlbumDetailView(album: album)
             }
             .task {
-                albumManager.loadAlbums()
+                await albumManager.loadAlbums()
                 didLoadOnce = true
             }
         }
@@ -89,6 +89,9 @@ struct AlbumDetailView: View {
     /// "No Photos" copy flashes for one frame on tap before the real grid
     /// resolves.
     @State private var didLoadOnce = false
+    /// Numbers the `loadAssets()` calls. Loads overlap (library change while a
+    /// remove / move reload is in flight) and only the latest may publish.
+    @State private var loadGeneration = 0
 
     private let columns = [GridItem(.adaptive(minimum: 100, maximum: 160), spacing: 2)]
 
@@ -134,7 +137,10 @@ struct AlbumDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .accessibilityIdentifier("album-detail")
-        .task(id: album.id) {
+        // Reload on every library change as well, so photos deleted or
+        // removed from the album elsewhere (Photos.app, iCloud) don't linger
+        // as ghost cells.
+        .task(id: ReloadKey(albumID: album.id, libraryChange: library.libraryChangeCount)) {
             await loadAssets()
         }
         // Primary action dialog: Remove or Move
@@ -256,9 +262,16 @@ struct AlbumDetailView: View {
 
     // MARK: - Helpers
 
+    /// Identity of the `.task` that loads the album's photos.
+    private struct ReloadKey: Hashable {
+        let albumID: String
+        let libraryChange: Int
+    }
+
     @MainActor
     private func loadAssets() async {
-        defer { didLoadOnce = true }
+        loadGeneration += 1
+        let generation = loadGeneration
         let albumID = album.id
         // Run the PhotoKit fetches off the main actor. Large albums (thousands
         // of assets) make `PHAssetCollection.fetchAssetCollections` +
@@ -287,7 +300,10 @@ struct AlbumDetailView: View {
             // Preserve album order from the membership fetch.
             return ids.compactMap { map[$0] }
         }.value
+        // A later load is in flight and will publish the newer snapshot.
+        guard generation == loadGeneration else { return }
         assets = resolved
+        didLoadOnce = true
     }
 }
 

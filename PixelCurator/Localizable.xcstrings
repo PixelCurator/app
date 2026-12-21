@@ -1810,6 +1810,26 @@
           }
         }
       }
+    },
+    "PixelCurator can only see the photos you selected. Albums aren't available with limited access — allow full access in Settings to sort into albums.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PixelCurator sieht nur die von dir ausgewählten Fotos. Bei eingeschränktem Zugriff stehen keine Alben zur Verfügung — erlaube in den Einstellungen den vollen Zugriff, um in Alben zu sortieren."
+          }
+        }
+      }
+    },
+    "Manage selection": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auswahl verwalten"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -824,8 +824,18 @@ final class SortingCoordinatorAssignPathTests: XCTestCase {
 
         let single = Task { await coordinator.assignTo(albumNamed: "Family") }
         await waitForSuspendedCall(resolver)
-        let batched = await coordinator.batchAssign(assets, toAlbumNamed: "Trip")
+        let batch = Task { await coordinator.batchAssign(assets, toAlbumNamed: "Trip") }
+        // Bounded: without the guard the batch suspends in the resolver, and a
+        // plain await would hang the suite instead of failing this test.
+        let finished = expectation(description: "the batch returns while the single assign is in flight")
+        let observer = Task {
+            _ = await batch.value
+            finished.fulfill()
+        }
+        await fulfillment(of: [finished], timeout: 5)
         resolver.release()
+        let batched = await batch.value
+        await observer.value
         _ = await single.value
 
         XCTAssertEqual(batched, 0, "A batch must not interleave with an in-flight assign")

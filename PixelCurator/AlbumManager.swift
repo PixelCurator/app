@@ -33,6 +33,43 @@ protocol AssignResolving: AnyObject {
     var lastError: String? { get }
 }
 
+// MARK: - AlbumListFetching (testable seam for the album-list read)
+
+/// Produces the album list `AlbumManager.loadAlbums()` publishes, unsorted.
+///
+/// `PHFetchResult` has no public initialiser, so a fake `PHPhotoLibraryAdapter`
+/// can only ever report "no albums". This seam sits one level above the fetch
+/// results so tests can script distinct album snapshots — and hold one open —
+/// to pin the ordering of overlapping reloads.
+///
+/// Called off the main actor.
+protocol AlbumListFetching: Sendable {
+    func fetchAlbumList() async -> [AlbumManager.Album]
+}
+
+/// Production conformance: enumerates the user's regular albums through the
+/// PhotoKit adapter.
+struct AdapterAlbumListFetcher: AlbumListFetching {
+    let adapter: any PHPhotoLibraryAdapter
+
+    func fetchAlbumList() async -> [AlbumManager.Album] {
+        var result: [AlbumManager.Album] = []
+        let fetchResult = adapter.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
+        fetchResult.enumerateObjects { collection, _, _ in
+            let estimated = collection.estimatedAssetCount
+            let count = estimated == NSNotFound
+                ? adapter.fetchAssets(in: collection, options: nil).count
+                : estimated
+            result.append(AlbumManager.Album(
+                id: collection.localIdentifier,
+                title: collection.localizedTitle ?? "Untitled",
+                count: count
+            ))
+        }
+        return result
+    }
+}
+
 /// Reads and writes Photos.app albums via PhotoKit — the iOS/macOS replacement
 /// for the Python `photoscript` layer. Writing an asset into an album here makes
 /// it appear in the real Photos.app, which is the core "commit" operation.
@@ -63,52 +100,61 @@ final class AlbumManager: AlbumOperations, AssignResolving {
     /// at the seam.
     private let adapter: any PHPhotoLibraryAdapter
 
-    init(adapter: any PHPhotoLibraryAdapter = LivePHPhotoLibraryAdapter()) {
+    /// The album-list read behind `loadAlbums()`. Production wiring derives it
+    /// from `adapter`; tests inject a scripted one.
+    private let albumList: any AlbumListFetching
+
+    /// Numbers the `loadAlbums()` calls in start order.
+    @ObservationIgnored private var albumLoadGeneration = 0
+
+    /// Generation of the load whose result `albums` currently holds.
+    @ObservationIgnored private var appliedAlbumLoadGeneration = 0
+
+    init(
+        adapter: any PHPhotoLibraryAdapter = LivePHPhotoLibraryAdapter(),
+        albumList: (any AlbumListFetching)? = nil
+    ) {
         self.adapter = adapter
+        self.albumList = albumList ?? AdapterAlbumListFetcher(adapter: adapter)
     }
 
     // MARK: - Read
 
-    func loadAlbums() {
+    /// Reloads `albums` from the library. When this returns, `albums` holds a
+    /// snapshot taken after the call started — callers that must not act on a
+    /// stale list (the cascade prune) await it.
+    ///
+    /// The PhotoKit fetch + enumeration runs off the main actor:
+    /// `PHAssetCollection.fetchAssetCollections(...)` is synchronous and froze
+    /// the UI for seconds on libraries with many albums.
+    ///
+    /// Loads can overlap (every write triggers one, and so does every library
+    /// change) and finish out of order. A result is published only if it comes
+    /// from a later-started load than the one `albums` already holds, so an
+    /// older snapshot can never overwrite a newer one.
+    func loadAlbums() async {
         let signpostID = AlbumManager.signposter.makeSignpostID()
         let state = AlbumManager.signposter.beginInterval("loadAlbums", id: signpostID)
+        defer { AlbumManager.signposter.endInterval("loadAlbums", state) }
 
-        // Yves-reported bug: activating the Albums tab freezes the UI for
-        // several seconds on libraries with many albums, because
-        // `PHAssetCollection.fetchAssetCollections(...)` is a synchronous
-        // PhotoKit call. PR #40 fixed the per-album count side (estimatedAssetCount),
-        // but the top-level fetch + enumeration was still running on @MainActor.
-        //
-        // Surgical fix: keep the fire-and-forget sync signature so the 8
-        // existing call sites (assign/remove/etc.) don't need to migrate to
-        // async, but spawn a detached Task internally so the PhotoKit work
-        // happens off-main. Hop back to @MainActor only to assign `self.albums`.
-        // Callers that synchronously read `albums` immediately after invoking
-        // `loadAlbums()` will see a transient empty list — but the only such
-        // call site (AlbumsListView.task) already has the `didLoadOnce` flag
-        // from PR #41 to handle the empty-vs-loading distinction.
-        let adapter = self.adapter
-        Task {
-            let collected = await Task.detached(priority: .userInitiated) { () -> [Album] in
-                var result: [Album] = []
-                let fetchResult = adapter.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
-                fetchResult.enumerateObjects { collection, _, _ in
-                    let estimated = collection.estimatedAssetCount
-                    let count = estimated == NSNotFound
-                        ? adapter.fetchAssets(in: collection, options: nil).count
-                        : estimated
-                    result.append(Album(
-                        id: collection.localIdentifier,
-                        title: collection.localizedTitle ?? "Untitled",
-                        count: count
-                    ))
-                }
-                return result.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-            }.value
+        albumLoadGeneration += 1
+        let generation = albumLoadGeneration
+        let albumList = self.albumList
+        let collected = await Task.detached(priority: .userInitiated) {
+            await albumList.fetchAlbumList()
+                .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        }.value
 
-            self.albums = collected
-            AlbumManager.signposter.endInterval("loadAlbums", state)
-        }
+        guard generation > appliedAlbumLoadGeneration else { return }
+        appliedAlbumLoadGeneration = generation
+        albums = collected
+    }
+
+    /// Fire-and-forget `loadAlbums()` for the write paths: the caller's result
+    /// does not depend on the refreshed list, and awaiting the enumeration
+    /// would add its cost to every assign / remove.
+    private func refreshAlbumsInBackground() {
+        Task { await loadAlbums() }
     }
 
     /// Returns the `PHAsset.localIdentifier`s of every asset in the album
@@ -222,7 +268,7 @@ final class AlbumManager: AlbumOperations, AssignResolving {
                 request.addAssets([asset] as NSArray)
             }
             await waitForLibraryWriteToSettle()
-            loadAlbums()
+            refreshAlbumsInBackground()
             return .added(albumID: albumID)
         } catch {
             lastError = error.localizedDescription
@@ -235,7 +281,7 @@ final class AlbumManager: AlbumOperations, AssignResolving {
     // MARK: - macOS write-settle delay
 
     /// Briefly yields after a `performChanges` write so that the subsequent
-    /// `loadAlbums()` fetch sees up-to-date counts.
+    /// album reload sees up-to-date counts.
     ///
     /// On iOS the change notification is delivered before `performChanges`
     /// resumes, so a same-runloop fetch is already consistent. On macOS the
@@ -340,7 +386,7 @@ final class AlbumManager: AlbumOperations, AssignResolving {
                 request.removeAssets([asset] as NSArray)
             }
             await waitForLibraryWriteToSettle()
-            loadAlbums()
+            refreshAlbumsInBackground()
             return true
         } catch {
             lastError = error.localizedDescription

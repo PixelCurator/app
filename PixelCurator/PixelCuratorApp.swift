@@ -498,9 +498,21 @@ struct PixelCuratorApp: App {
         let embeddings = EmbeddingStore(context: context)
         let corrections = CorrectionStore(context: context)
 
-        // Reload albums first so the prune sees current state. PhotoController
-        // already reloaded `assets` before invoking the cascade closure.
-        albums.loadAlbums()
+        // Reload albums first and wait for the result: pruning against a
+        // stale list drops the corrections and decisions of an album that
+        // was only just created (#103). PhotoController already brought
+        // `assets` up to date before invoking the cascade closure.
+        await albums.loadAlbums()
+
+        // The reload suspends, so indexing or a variant switch may have
+        // started since the caller checked the F-02 gate. Re-check it and
+        // leave the prune to the trailing-edge replay if so.
+        if cascadeGate.deferIfBusy(
+            isIndexing: indexer?.isIndexing == true,
+            isSwitchingVariant: isSwitchingVariant
+        ) {
+            return
+        }
 
         // F-10/F-11. Skip the prune unless we're operating against the
         // full library snapshot. `.limited` and `.denied` / `.restricted`

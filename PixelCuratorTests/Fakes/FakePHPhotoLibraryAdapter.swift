@@ -1,4 +1,5 @@
 @preconcurrency import Photos
+import os
 @testable import PixelCurator
 
 // MARK: - FakePHPhotoLibraryAdapter
@@ -22,7 +23,11 @@
 /// tests that exercise `findOrCreateAlbum`'s create-path benefit, since the
 /// existence check always misses and the code falls through to the
 /// `performChanges` creation request, which the fake controls.
-final class FakePHPhotoLibraryAdapter: PHPhotoLibraryAdapter, @unchecked Sendable {
+///
+/// The album *list* is the exception: the fake also conforms to
+/// `AlbumListFetching`, the seam above the fetch results, so tests can script
+/// what `AlbumManager.loadAlbums()` sees — pass the fake as `albumList:` too.
+final class FakePHPhotoLibraryAdapter: PHPhotoLibraryAdapter, AlbumListFetching, @unchecked Sendable {
 
     // MARK: - performChanges scripting
 
@@ -59,6 +64,79 @@ final class FakePHPhotoLibraryAdapter: PHPhotoLibraryAdapter, @unchecked Sendabl
 
     /// Subtype of every `fetchAssetCollections(with:subtype:options:)` call.
     private(set) var requestedSubtypes: [PHAssetCollectionSubtype] = []
+
+    // MARK: - Album list scripting (#103)
+
+    /// `fetchAlbumList()` runs off the main actor while the test body drives
+    /// the fake from the main actor, so this state sits behind a lock.
+    private struct AlbumListState: Sendable {
+        var results: [[AlbumManager.Album]] = []
+        var held: Set<Int> = []
+        var released: Set<Int> = []
+        var waiters: [Int: CheckedContinuation<Void, Never>] = [:]
+        var fetchCount = 0
+    }
+
+    private let albumListState = OSAllocatedUnfairLock(initialState: AlbumListState())
+
+    /// Scripts `fetchAlbumList()`: call `n` (0-based) returns `results[n]`,
+    /// and the last entry repeats. Calls listed in `holding` suspend until
+    /// `releaseAlbumListFetch(_:)` — that is how a test keeps an older reload
+    /// in flight while a newer one completes.
+    func scriptAlbumLists(_ results: [[AlbumManager.Album]], holding: Set<Int> = []) {
+        albumListState.withLock { state in
+            state.results = results
+            state.held = holding
+        }
+    }
+
+    /// Number of `fetchAlbumList()` calls that have started.
+    var albumListFetchCount: Int {
+        albumListState.withLock { $0.fetchCount }
+    }
+
+    /// Lets held call `index` return.
+    func releaseAlbumListFetch(_ index: Int) {
+        let waiter = albumListState.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.released.insert(index)
+            return state.waiters.removeValue(forKey: index)
+        }
+        waiter?.resume()
+    }
+
+    /// Suspends until `count` `fetchAlbumList()` calls have started. Returns
+    /// `false` if that does not happen within about two seconds.
+    func waitForAlbumListFetches(_ count: Int) async -> Bool {
+        for _ in 0..<2_000 {
+            if albumListFetchCount >= count { return true }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        return albumListFetchCount >= count
+    }
+
+    // MARK: - AlbumListFetching
+
+    func fetchAlbumList() async -> [AlbumManager.Album] {
+        let (index, result, isHeld) = albumListState.withLock { state -> (Int, [AlbumManager.Album], Bool) in
+            let index = state.fetchCount
+            state.fetchCount += 1
+            let result = state.results.isEmpty
+                ? []
+                : state.results[min(index, state.results.count - 1)]
+            return (index, result, state.held.contains(index))
+        }
+        if isHeld {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let alreadyReleased = albumListState.withLock { state -> Bool in
+                    if state.released.contains(index) { return true }
+                    state.waiters[index] = continuation
+                    return false
+                }
+                if alreadyReleased { continuation.resume() }
+            }
+        }
+        return result
+    }
 
     // MARK: - PHPhotoLibraryAdapter
 

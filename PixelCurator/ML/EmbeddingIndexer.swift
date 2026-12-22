@@ -66,10 +66,10 @@ final class EmbeddingIndexer {
     ///   - alreadyIndexedAssetIDs: Lookup that returns the asset IDs already
     ///     embedded for a given `modelID`. Defaults to a `FetchDescriptor`
     ///     read via `EmbeddingStore`. Some tests override this with a fixed
-    ///     answer purely to keep pending-set assertions deterministic — the
-    ///     default fetch is not known to trap; the earlier "in-memory fetch
-    ///     traps on iOS 26" report was a test fixture dropping its
-    ///     `ModelContainer` (#91). Whether this seam can go is tracked in #100.
+    ///     answer purely to keep pending-set assertions deterministic. The
+    ///     default fetch does not trap: the earlier "in-memory fetch traps on
+    ///     iOS 26" report was a test fixture dropping its `ModelContainer`
+    ///     (#91).
     init(
         context: ModelContext,
         embedder: any ImageEmbedding,
@@ -188,7 +188,6 @@ final class EmbeddingIndexer {
         // assertions. The production default reads via
         // `EmbeddingStore(context:).embeddedAssetIDs(modelID:)`. It was once
         // believed to trap on OS 26 / macOS; that was a fixture bug (#91).
-        // Seam removal is tracked in #100.
         let alreadyIndexed = alreadyIndexedAssetIDs(variant.modelID)
         let store = EmbeddingStore(context: context)
 
@@ -226,7 +225,8 @@ final class EmbeddingIndexer {
                 store.markUnindexable(
                     assetID: asset.localIdentifier,
                     modelID: variant.modelID,
-                    modificationDate: asset.modificationDate
+                    modificationDate: asset.modificationDate,
+                    replacing: unindexable[asset.localIdentifier]
                 )
                 continue
             }
@@ -237,14 +237,14 @@ final class EmbeddingIndexer {
                     assetID: asset.localIdentifier,
                     modelID: variant.modelID,
                     vector: vector,
-                    assetModificationDate: asset.modificationDate
+                    assetModificationDate: asset.modificationDate,
+                    // `pending` excludes every already-embedded asset, so no
+                    // row exists yet: skip the per-asset lookup (#100).
+                    knownAbsent: true
                 )
                 // Successful re-attempt clears the prior failure record.
-                if unindexable[asset.localIdentifier] != nil {
-                    store.clearUnindexable(
-                        assetID: asset.localIdentifier,
-                        modelID: variant.modelID
-                    )
+                if let record = unindexable[asset.localIdentifier] {
+                    store.clearUnindexable(record)
                 }
                 indexed += 1
 

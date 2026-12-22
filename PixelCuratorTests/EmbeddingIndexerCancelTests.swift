@@ -1,20 +1,83 @@
-// Intentionally empty.
-//
-// The cancel/wait/re-entry test cases for `EmbeddingIndexer` were drafted
-// alongside the `ImageEmbedding` + `CGImageProviding` + `alreadyIndexedAssetIDs`
-// seams in this same change, but did not execute on the iOS Simulator (iOS 26)
-// or macOS arm64: every test method was listed as `started` but XCTest
-// reported `Executed 0 tests` with `** TEST FAILED **`. The trigger appears to
-// be the same iOS 26 SwiftData in-memory-context interaction logged as
-// backlog item N-7, plus a Core ML / Espresso `MpsGraph backend validation
-// on incompatible OS` error surfacing during test-bundle initialization on
-// the iOS 26 simulator.
-//
-// The seams themselves are shipped because they are valuable infrastructure
-// independent of these specific tests. The cancel/wait/re-entry coverage is
-// re-opened as backlog item N-9 in `pixelcurator-backlog-2026-06-20.md`.
-//
-// Do not delete this stub. Removing the file from disk before the seams
-// merge would re-introduce a tracked-file-name reservation in xcodegen's
-// glob; leaving the comment in place keeps the slot intact and explains the
-// situation to the next reader.
+import XCTest
+@preconcurrency import Photos
+import CoreGraphics
+@testable import PixelCurator
+
+/// Cancel / wait behaviour of an indexing run.
+@MainActor
+final class EmbeddingIndexerCancelTests: XCTestCase {
+
+    private let assets: [PHAsset] = (1...3).map { StubPHAsset(localIdentifier: "asset-\($0)") }
+
+    func testCancelAndWaitStopsAfterTheCurrentAsset() async throws {
+        let stack = try makeInMemoryStack()
+        let embedder = HookedEmbedder()
+        let indexer = EmbeddingIndexer(
+            context: stack.context,
+            embedder: embedder,
+            modelStore: ModelStore(),
+            cgImageProvider: AlwaysSyntheticCGImageProvider()
+        )
+        let store = EmbeddingStore(context: stack.context)
+        let modelID = CLIPVariant.bundledDefault.modelID
+
+        // Cancel while the first asset is being embedded.
+        await embedder.setHook { await MainActor.run { indexer.cancelIndexing() } }
+        await indexer.index(assets: assets)
+
+        XCTAssertFalse(indexer.isIndexing)
+        XCTAssertEqual(store.embeddedAssetIDs(modelID: modelID), ["asset-1"])
+        let calls = await embedder.callCount
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testCancelAndWaitIsSafeWhenIdle() async throws {
+        let stack = try makeInMemoryStack()
+        let indexer = EmbeddingIndexer(
+            context: stack.context,
+            embedder: HookedEmbedder(),
+            modelStore: ModelStore(),
+            cgImageProvider: AlwaysSyntheticCGImageProvider()
+        )
+
+        await indexer.cancelAndWait()
+
+        XCTAssertFalse(indexer.isIndexing)
+    }
+
+    func testNewRunAfterCancelEmbedsOnlyTheRest() async throws {
+        let stack = try makeInMemoryStack()
+        let embedder = HookedEmbedder()
+        let indexer = EmbeddingIndexer(
+            context: stack.context,
+            embedder: embedder,
+            modelStore: ModelStore(),
+            cgImageProvider: AlwaysSyntheticCGImageProvider()
+        )
+        let store = EmbeddingStore(context: stack.context)
+        let modelID = CLIPVariant.bundledDefault.modelID
+
+        await embedder.setHook { await MainActor.run { indexer.cancelIndexing() } }
+        await indexer.index(assets: assets)
+        await embedder.setHook(nil)
+        await indexer.index(assets: assets)
+
+        XCTAssertEqual(store.embeddedAssetIDs(modelID: modelID).count, 3)
+        let calls = await embedder.callCount
+        XCTAssertEqual(calls, 3, "The asset embedded before the cancel must not be embedded again")
+    }
+}
+
+private actor HookedEmbedder: ImageEmbedding {
+    nonisolated var embeddingDimension: Int { 4 }
+    private(set) var callCount = 0
+    private var hook: (@Sendable () async -> Void)?
+
+    func setHook(_ hook: (@Sendable () async -> Void)?) { self.hook = hook }
+
+    func embed(_ cgImage: CGImage) async throws -> [Float] {
+        callCount += 1
+        await hook?()
+        return [0.5, 0.5, 0.5, 0.5]
+    }
+}

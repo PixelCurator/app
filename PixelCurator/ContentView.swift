@@ -1,9 +1,13 @@
 import SwiftUI
 import Photos
+#if canImport(AppKit)
+import AppKit
+#endif
 
 struct ContentView: View {
     @Environment(PhotoController.self) private var library
     @Environment(AlbumManager.self) private var albums
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -22,9 +26,16 @@ struct ContentView: View {
                     }
 
             case .authorized, .limited:
-                RootTabView()
-                    .transition(.opacity)
-                    .task { albums.loadAlbums() }
+                // The VStack is unconditional so RootTabView keeps its
+                // identity when the status moves between limited and full.
+                VStack(spacing: 0) {
+                    if library.authState.showsLimitedAccessBanner {
+                        LimitedAccessBanner()
+                    }
+                    RootTabView()
+                }
+                .transition(.opacity)
+                .task { albums.loadAlbums() }
 
             case .denied, .restricted:
                 AccessDeniedView()
@@ -32,6 +43,23 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.4), value: library.authState == .authorized || library.authState == .limited)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { revalidateAccess() }
+        }
+        #if os(macOS)
+        // Returning from System Settings activates the app; `scenePhase`
+        // alone does not reliably report that on macOS.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            revalidateAccess()
+        }
+        #endif
+    }
+
+    /// Picks up a permission change made in Settings without an app restart.
+    private func revalidateAccess() {
+        guard library.revalidateAccess() else { return }
+        library.loadAssets()
+        albums.loadAlbums()
     }
 }
 
@@ -49,13 +77,8 @@ private struct AccessDeniedView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
-            #if os(iOS)
-            // Direct deep-link to the app's privacy settings. Falls back
-            // silently if the URL can't be opened (e.g. on tests).
             Button {
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
-                }
+                PhotoPrivacySettings.open()
             } label: {
                 Text("Open Settings")
                     .frame(maxWidth: 240, minHeight: 44)
@@ -63,7 +86,6 @@ private struct AccessDeniedView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .accessibilityIdentifier("access-denied-open-settings")
-            #endif
         }
         .padding()
     }

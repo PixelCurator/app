@@ -1601,12 +1601,12 @@
         }
       }
     },
-    "Cached models live in Application Support. Deleting them from Settings is safe; the next switch re-downloads.": {
+    "Cached models live in Application Support. If a cached model is missing, the next switch downloads it again.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gecachte Modelle liegen in Application Support. Sie über die Einstellungen zu löschen ist sicher; der nächste Wechsel lädt sie erneut."
+            "value": "Geladene Modelle liegen in Application Support. Fehlt eines davon, lädt der nächste Wechsel es erneut herunter."
           }
         }
       }
@@ -1807,6 +1807,156 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ein richtiger Abbrechen-Button steht auf der Roadmap für ein zukünftiges Release."
+          }
+        }
+      }
+    },
+    "PixelCurator can only see the photos you selected. Albums aren't available with limited access — allow full access in Settings to sort into albums.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PixelCurator sieht nur die von dir ausgewählten Fotos. Bei eingeschränktem Zugriff stehen keine Alben zur Verfügung – erlaube in den Einstellungen den vollen Zugriff, um in Alben zu sortieren."
+          }
+        }
+      }
+    },
+    "Manage selection": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auswahl verwalten"
+          }
+        }
+      }
+    },
+    "Undo not possible — the album may have been deleted.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rückgängig machen nicht möglich – das Album wurde möglicherweise gelöscht."
+          }
+        }
+      }
+    },
+    "Redo not possible — the album may have been deleted.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wiederholen nicht möglich – das Album wurde möglicherweise gelöscht."
+          }
+        }
+      }
+    },
+    "Couldn't remove from %@.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entfernen aus %@ nicht möglich."
+          }
+        }
+      }
+    },
+    "Couldn't restore to %@.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wiederherstellen in %@ nicht möglich."
+          }
+        }
+      }
+    },
+    "Restored to %@ but still in %@ — please review in Photos.app.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In %1$@ wiederhergestellt, aber noch in %2$@ – bitte in Fotos prüfen."
+          }
+        }
+      }
+    },
+    "Couldn't re-add to %@.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneutes Hinzufügen zu %@ nicht möglich."
+          }
+        }
+      }
+    },
+    "Re-added to %@ but still in %@ — please review in Photos.app.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut zu %1$@ hinzugefügt, aber noch in %2$@ – bitte in Fotos prüfen."
+          }
+        }
+      }
+    },
+    "Product for %@ not found. App Store Connect setup required.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Produkt für %@ nicht gefunden. Die Einrichtung in App Store Connect fehlt."
+          }
+        }
+      }
+    },
+    "Loading photos…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fotos werden geladen…"
+          }
+        }
+      }
+    },
+    "Wait for the quality switch to finish before resetting the index.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warte, bis der Qualitätswechsel abgeschlossen ist, bevor du den Index zurücksetzt."
+          }
+        }
+      }
+    },
+    ", currently selected": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", aktuell ausgewählt"
+          }
+        }
+      }
+    },
+    ", available": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", verfügbar"
+          }
+        }
+      }
+    },
+    ", locked": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", gesperrt"
           }
         }
       }

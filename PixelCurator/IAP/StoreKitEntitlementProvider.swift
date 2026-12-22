@@ -128,7 +128,7 @@ enum StoreKitEntitlementError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .productNotFound(let variant):
-            return "Product for \(variant.displayName) not found. App Store Connect setup required."
+            return String(localized: "Product for \(variant.displayName) not found. App Store Connect setup required.")
         }
     }
 }
